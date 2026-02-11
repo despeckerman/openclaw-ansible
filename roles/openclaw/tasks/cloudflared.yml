@@ -1,0 +1,125 @@
+---
+# Install and configure Cloudflare Tunnel (cloudflared)
+
+- name: Download cloudflared package
+  ansible.builtin.get_url:
+    url: https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+    dest: /tmp/cloudflared.deb
+    mode: '0644'
+
+- name: Install cloudflared
+  ansible.builtin.apt:
+    deb: /tmp/cloudflared.deb
+    state: present
+
+- name: Create cloudflared config directory
+  ansible.builtin.file:
+    path: /etc/cloudflared
+    state: directory
+    mode: '0755'
+    owner: root
+    group: root
+
+- name: Check if tunnel is already configured
+  ansible.builtin.stat:
+    path: /etc/cloudflared/config.yml
+  register: cloudflared_config_exists
+
+- name: Configure tunnel if token provided
+  when:
+    - cloudflared_tunnel_token | length > 0
+    - not cloudflared_config_exists.stat.exists
+  block:
+    - name: Install tunnel using token
+      ansible.builtin.command: cloudflared service install {{ cloudflared_tunnel_token }}
+      args:
+        creates: /etc/systemd/system/cloudflared.service
+      register: cloudflared_install_result
+
+    - name: Enable and start cloudflared service
+      ansible.builtin.systemd:
+        name: cloudflared
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: cloudflared_install_result.changed
+
+    - name: Display tunnel status
+      ansible.builtin.debug:
+        msg: "Cloudflare Tunnel installed and started with provided token"
+      when: cloudflared_install_result.changed
+
+- name: Display manual setup instructions (if no token provided)
+  ansible.builtin.debug:
+    msg:
+      - "============================================"
+      - "Cloudflare Tunnel (cloudflared) installed"
+      - "============================================"
+      - ""
+      - "To set up your tunnel:"
+      - ""
+      - "1. Login to Cloudflare:"
+      - "   cloudflared tunnel login"
+      - ""
+      - "2. Create a tunnel:"
+      - "   cloudflared tunnel create openclaw-{{ ansible_hostname }}"
+      - ""
+      - "3. Configure tunnel (edit /etc/cloudflared/config.yml):"
+      - "   tunnel: YOUR_TUNNEL_ID"
+      - "   credentials-file: /etc/cloudflared/YOUR_TUNNEL_ID.json"
+      - "   ingress:"
+      - "     - hostname: openclaw.yourdomain.com"
+      - "       service: http://localhost:3000"
+      - "     - service: http_status:404"
+      - ""
+      - "4. Route DNS:"
+      - "   cloudflared tunnel route dns YOUR_TUNNEL_NAME openclaw.yourdomain.com"
+      - ""
+      - "5. Install and start service:"
+      - "   cloudflared service install"
+      - "   systemctl enable --now cloudflared"
+      - ""
+      - "Or for automated install, set cloudflared_tunnel_token variable"
+      - "Get token from: Cloudflare Zero Trust > Access > Tunnels"
+  when: cloudflared_tunnel_token | length == 0
+
+- name: Create example tunnel configuration
+  ansible.builtin.copy:
+    dest: /etc/cloudflared/config.yml.example
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # Cloudflare Tunnel Configuration Example
+      # Copy this to config.yml and customize
+
+      tunnel: YOUR_TUNNEL_ID
+      credentials-file: /etc/cloudflared/YOUR_TUNNEL_ID.json
+
+      ingress:
+        # OpenClaw web interface
+        - hostname: openclaw.yourdomain.com
+          service: http://localhost:3000
+
+        # Optional: SSH access via tunnel
+        - hostname: ssh.yourdomain.com
+          service: ssh://localhost:22
+
+        # Catch-all rule (required)
+        - service: http_status:404
+
+      # Optional: Logging
+      loglevel: info
+
+      # Optional: Metrics
+      metrics: localhost:9090
+  when: not cloudflared_config_exists.stat.exists
+
+- name: Verify cloudflared installation
+  ansible.builtin.command: cloudflared --version
+  register: cloudflared_version
+  changed_when: false
+
+- name: Display cloudflared version
+  ansible.builtin.debug:
+    msg: "cloudflared installed: {{ cloudflared_version.stdout }}"
