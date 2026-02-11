@@ -1,16 +1,25 @@
 ---
 # Install and configure Cloudflare Tunnel (cloudflared)
 
+- name: Check if cloudflared is already installed
+  ansible.builtin.command: cloudflared --version
+  register: cloudflared_installed
+  failed_when: false
+  changed_when: false
+
 - name: Download cloudflared package
   ansible.builtin.get_url:
     url: https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
     dest: /tmp/cloudflared.deb
     mode: '0644'
+    force: false
+  when: cloudflared_installed.rc != 0
 
 - name: Install cloudflared
   ansible.builtin.apt:
     deb: /tmp/cloudflared.deb
     state: present
+  when: cloudflared_installed.rc != 0
 
 - name: Create cloudflared config directory
   ansible.builtin.file:

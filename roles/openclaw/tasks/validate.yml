@@ -1,0 +1,122 @@
+---
+# Variable validation tasks - runs before installation to catch configuration errors early
+
+- name: Validate openclaw_user format
+  ansible.builtin.assert:
+    that:
+      - openclaw_user is defined
+      - openclaw_user | length > 0
+      - openclaw_user is match('^[a-z_][a-z0-9_-]*$')
+    fail_msg: |
+      ✗ Invalid openclaw_user: {{ openclaw_user | default('undefined') }}
+
+      openclaw_user must be a valid Unix username:
+      - Start with lowercase letter or underscore
+      - Contain only lowercase letters, numbers, underscore, dash
+      - Example: openclaw, openclaw-prod, openclaw_dev
+    quiet: true
+
+- name: Validate openclaw_port range
+  ansible.builtin.assert:
+    that:
+      - openclaw_port is defined
+      - openclaw_port | int >= 1024
+      - openclaw_port | int <= 65535
+    fail_msg: |
+      ✗ Invalid openclaw_port: {{ openclaw_port | default('undefined') }}
+
+      Port must be between 1024 and 65535 (unprivileged range)
+      Default: 3000
+    quiet: true
+
+- name: Validate nodejs_version format
+  ansible.builtin.assert:
+    that:
+      - nodejs_version is defined
+      - nodejs_version is match('^\d+\.x$')
+    fail_msg: |
+      ✗ Invalid nodejs_version: {{ nodejs_version | default('undefined') }}
+
+      Version must be in format: 18.x, 20.x, 22.x
+      Default: 22.x
+    quiet: true
+
+- name: Validate openclaw_install_mode
+  ansible.builtin.assert:
+    that:
+      - openclaw_install_mode is defined
+      - openclaw_install_mode in ['release', 'development']
+    fail_msg: |
+      ✗ Invalid openclaw_install_mode: {{ openclaw_install_mode | default('undefined') }}
+
+      Mode must be either 'release' or 'development'
+      - release: Install from npm (production)
+      - development: Build from source (for development)
+    quiet: true
+
+- name: Validate cloudflared_domain format (if provided)
+  ansible.builtin.assert:
+    that:
+      - cloudflared_domain is match('^([a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$')
+    fail_msg: |
+      ✗ Invalid cloudflared_domain: {{ cloudflared_domain }}
+
+      Domain must be a valid FQDN format
+      Example: example.com, mysite.example.com
+    quiet: true
+  when: cloudflared_domain | length > 0
+
+- name: Validate cloudflared tunnel configuration completeness
+  ansible.builtin.assert:
+    that:
+      - cloudflared_domain | length > 0
+    fail_msg: |
+      ✗ Incomplete Cloudflare Tunnel configuration
+
+      When cloudflared_tunnel_token is provided, you must also set:
+      - cloudflared_domain: Your domain name
+
+      Example:
+        -e cloudflared_tunnel_token="your-token"
+        -e cloudflared_domain="example.com"
+    quiet: true
+  when: cloudflared_tunnel_token | length > 0
+
+- name: Validate openclaw_ssh_keys format (if provided)
+  ansible.builtin.assert:
+    that:
+      - item is match('^(ssh-rsa|ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521) [A-Za-z0-9+/]+ .*$')
+    fail_msg: |
+      ✗ Invalid SSH public key format
+
+      Each key must be a valid SSH public key:
+      - ssh-rsa AAAAB3... user@host
+      - ssh-ed25519 AAAAC3... user@host
+    quiet: true
+  loop: "{{ openclaw_ssh_keys }}"
+  when: openclaw_ssh_keys | length > 0
+
+- name: Validate openclaw_home is absolute path
+  ansible.builtin.assert:
+    that:
+      - openclaw_home is match('^/')
+    fail_msg: |
+      ✗ Invalid openclaw_home: {{ openclaw_home }}
+
+      Path must be absolute (start with /)
+      Default: /home/openclaw
+    quiet: true
+
+- name: Display validation success
+  ansible.builtin.debug:
+    msg: |
+      ✓ All variable validation checks passed
+
+      Configuration:
+      • User: {{ openclaw_user }}
+      • Port: {{ openclaw_port }}
+      • Mode: {{ openclaw_install_mode }}
+      • Node.js: {{ nodejs_version }}
+      {% if cloudflared_domain | length > 0 %}
+      • Cloudflare Tunnel: {{ cloudflared_domain }}
+      {% endif %}

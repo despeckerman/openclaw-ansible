@@ -1,6 +1,8 @@
 [Unit]
 Description=OpenClaw AI Gateway
-After=network.target docker.service
+Documentation=https://github.com/openclaw/openclaw
+After=network-online.target docker.service
+Wants=network-online.target
 Requires=docker.service
 
 [Service]
@@ -21,9 +23,11 @@ Environment="DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{{ openclaw_uid_value 
 # Start command
 ExecStart={{ openclaw_home }}/.local/bin/openclaw gateway
 
-# Restart policy
+# Restart policy with limits to prevent restart loops
 Restart=always
 RestartSec=10
+StartLimitBurst=5
+StartLimitIntervalSec=300
 
 # Security hardening
 NoNewPrivileges=true
@@ -32,6 +36,24 @@ ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths={{ openclaw_home }}/.openclaw
 ReadWritePaths={{ openclaw_home }}/.local
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictNamespaces=true
+
+# Optional resource limits (uncomment to enable)
+{% if openclaw_memory_limit | default(false) %}
+MemoryHigh={{ openclaw_memory_limit }}
+MemoryMax={{ (openclaw_memory_limit | regex_replace('[^0-9]', '') | int * 1.2) | int }}{{ openclaw_memory_limit | regex_search('[KMGT]') }}
+{% else %}
+# MemoryHigh=1G
+# MemoryMax=1.5G
+{% endif %}
+{% if openclaw_cpu_quota | default(false) %}
+CPUQuota={{ openclaw_cpu_quota }}%
+{% else %}
+# CPUQuota=80%
+{% endif %}
 
 # Logging
 StandardOutput=journal

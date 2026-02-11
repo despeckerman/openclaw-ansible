@@ -6,6 +6,24 @@
 
 Automated, hardened installation of [OpenClaw](https://github.com/openclaw/openclaw) with Docker, Homebrew, and Cloudflare Tunnel for Linux (Debian/Ubuntu).
 
+## 🚀 Quick Start (TL;DR)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/openclaw/openclaw-ansible/main/install.sh | bash
+```
+
+That's it! The script will:
+- ✅ Install all dependencies (Python, pipx, Ansible)
+- ✅ Configure security (firewall, fail2ban, Docker isolation)
+- ✅ Install Docker and OpenClaw
+- ✅ Set up user environment
+
+**Next:** [Configuration Guide](docs/configuration.md) | [Troubleshooting](docs/troubleshooting.md) | [FAQ](docs/faq.md)
+
+**Time**: ~10-15 minutes | **Requirements**: Debian 11+ or Ubuntu 20.04+ | **Sudo** access required
+
+---
+
 ## Why pipx for Ansible?
 
 This installer uses **pipx** instead of apt for Ansible because:
@@ -277,10 +295,22 @@ sudo cloudflared tunnel route ip show
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Configuration Guide](docs/configuration.md)
-- [Development Mode](docs/development-mode.md)
-- [Security Architecture](docs/security.md)
+### Core Documentation
+- [**Quick Start**](#-quick-start-tldr) - Get started in 5 minutes
+- [**Variables Reference**](docs/variables.md) - Complete variable documentation
+- [**Troubleshooting**](docs/troubleshooting.md) - Common issues and solutions
+- [**FAQ**](docs/faq.md) - Frequently asked questions
+
+### Technical Documentation
+- [Architecture](docs/architecture.md) - System design and components
+- [Configuration Guide](docs/configuration.md) - Post-installation configuration
+- [Development Mode](docs/development-mode.md) - Contributing and development
+- [Security Architecture](docs/security.md) - Security implementation details
+
+### Example Configurations
+- [`vars/examples/basic.yml`](vars/examples/basic.yml) - Minimal installation
+- [`vars/examples/with-tunnel.yml`](vars/examples/with-tunnel.yml) - Production with Cloudflare Tunnel
+- [`vars/examples/development.yml`](vars/examples/development.yml) - Development mode setup
 
 ## License
 

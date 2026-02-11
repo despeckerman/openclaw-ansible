@@ -1,13 +1,14 @@
 ---
 - name: Create openclaw system user
   ansible.builtin.user:
-    name: openclaw
+    name: "{{ openclaw_user }}"
     comment: "OpenClaw Service User"
     system: true
     shell: /bin/bash
     create_home: true
-    home: /home/openclaw
+    home: "{{ openclaw_home }}"
     state: present
+  register: openclaw_user_info
 
 - name: Add openclaw user to sudoers with scoped NOPASSWD
   ansible.builtin.copy:
@@ -48,30 +49,37 @@
     openclaw_home: /home/openclaw
 
 # Fix DBus issues for systemd user services
-- name: Get openclaw user ID
-  ansible.builtin.command: id -u openclaw
-  register: openclaw_uid
-  changed_when: false
+- name: Get openclaw user ID from getent
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ openclaw_user }}"
+  register: openclaw_getent
+
+- name: Set openclaw UID as fact
+  ansible.builtin.set_fact:
+    openclaw_uid_value: "{{ openclaw_getent.ansible_facts.getent_passwd[openclaw_user][1] }}"
 
 - name: Display openclaw user ID
   ansible.builtin.debug:
-    msg: "OpenClaw user ID: {{ openclaw_uid.stdout }}"
+    msg: "OpenClaw user ID: {{ openclaw_uid_value }}"
+
+- name: Check if lingering is already enabled
+  ansible.builtin.stat:
+    path: "/var/lib/systemd/linger/{{ openclaw_user }}"
+  register: linger_status
 
 - name: Enable lingering for openclaw user (allows systemd user services without login)
-  ansible.builtin.command: loginctl enable-linger openclaw
-  changed_when: false
+  ansible.builtin.command: "loginctl enable-linger {{ openclaw_user }}"
+  when: not linger_status.stat.exists
+  changed_when: true
 
 - name: Create runtime directory for openclaw user
   ansible.builtin.file:
-    path: "/run/user/{{ openclaw_uid.stdout }}"
+    path: "/run/user/{{ openclaw_uid_value }}"
     state: directory
-    owner: openclaw
-    group: openclaw
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
     mode: '0700'
-
-- name: Store openclaw UID as fact for later use
-  ansible.builtin.set_fact:
-    openclaw_uid_value: "{{ openclaw_uid.stdout }}"
 
 # SSH key configuration
 - name: Create .ssh directory for openclaw user
@@ -84,7 +92,7 @@
 
 - name: Add SSH authorized keys for openclaw user
   ansible.posix.authorized_key:
-    user: openclaw
+    user: "{{ openclaw_user }}"
     state: present
     key: "{{ item }}"
   loop: "{{ openclaw_ssh_keys }}"
@@ -102,17 +110,17 @@
 
 - name: Set XDG_RUNTIME_DIR in .bashrc for openclaw user
   ansible.builtin.lineinfile:
-    path: /home/openclaw/.bashrc
+    path: "{{ openclaw_home }}/.bashrc"
     line: 'export XDG_RUNTIME_DIR=/run/user/$(id -u)'
     state: present
     create: true
-    owner: openclaw
-    group: openclaw
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
     mode: '0644'
 
 - name: Set DBUS_SESSION_BUS_ADDRESS in .bashrc for openclaw user
   ansible.builtin.blockinfile:
-    path: /home/openclaw/.bashrc
+    path: "{{ openclaw_home }}/.bashrc"
     marker: "# {mark} ANSIBLE MANAGED BLOCK - DBus config"
     block: |
       # DBus session bus configuration
@@ -122,6 +130,6 @@
         fi
       fi
     create: true
-    owner: openclaw
-    group: openclaw
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
     mode: '0644'

@@ -1,0 +1,143 @@
+---
+# Post-installation verification tasks - validates successful installation
+
+- name: Verify OpenClaw binary exists
+  ansible.builtin.stat:
+    path: "{{ openclaw_home }}/.local/bin/openclaw"
+  register: openclaw_binary
+  failed_when: not openclaw_binary.stat.exists
+
+- name: Verify OpenClaw binary is executable
+  ansible.builtin.assert:
+    that:
+      - openclaw_binary.stat.executable
+      - openclaw_binary.stat.xusr
+    fail_msg: "OpenClaw binary exists but is not executable"
+    quiet: true
+
+- name: Verify OpenClaw binary works
+  ansible.builtin.command: "{{ openclaw_home }}/.local/bin/openclaw --version"
+  register: openclaw_version
+  become: true
+  become_user: "{{ openclaw_user }}"
+  changed_when: false
+  failed_when: openclaw_version.rc != 0
+
+- name: Verify systemd user lingering is enabled
+  ansible.builtin.stat:
+    path: "/var/lib/systemd/linger/{{ openclaw_user }}"
+  register: linger_file
+  failed_when: not linger_file.stat.exists
+
+- name: Verify UFW firewall is enabled
+  ansible.builtin.command: ufw status
+  register: ufw_status
+  changed_when: false
+  failed_when: "'Status: active' not in ufw_status.stdout"
+
+- name: Verify SSH port is allowed in UFW
+  ansible.builtin.command: ufw status numbered
+  register: ufw_rules
+  changed_when: false
+  failed_when: "'22' not in ufw_rules.stdout or 'ALLOW IN' not in ufw_rules.stdout"
+
+- name: Verify Docker service is running
+  ansible.builtin.systemd:
+    name: docker
+  register: docker_service
+  failed_when: docker_service.status.ActiveState != 'active'
+
+- name: Verify fail2ban service is running
+  ansible.builtin.systemd:
+    name: fail2ban
+  register: fail2ban_service
+  failed_when: fail2ban_service.status.ActiveState != 'active'
+
+- name: Verify DOCKER-USER chain exists in iptables
+  ansible.builtin.command: iptables -L DOCKER-USER -n
+  register: docker_user_chain
+  changed_when: false
+  failed_when: docker_user_chain.rc != 0
+
+- name: Verify Docker isolation is active
+  ansible.builtin.command: iptables -L DOCKER-USER -n
+  register: docker_isolation
+  changed_when: false
+  failed_when: "'DROP' not in docker_isolation.stdout and 'REJECT' not in docker_isolation.stdout"
+
+- name: Verify OpenClaw config directory exists
+  ansible.builtin.stat:
+    path: "{{ openclaw_config_dir }}"
+  register: config_dir
+  failed_when: not config_dir.stat.exists or not config_dir.stat.isdir
+
+- name: Verify OpenClaw credentials directory has correct permissions
+  ansible.builtin.stat:
+    path: "{{ openclaw_config_dir }}/credentials"
+  register: creds_dir
+  failed_when: >
+    not creds_dir.stat.exists or
+    not creds_dir.stat.isdir or
+    creds_dir.stat.mode != '0700'
+
+- name: Verify Node.js is installed
+  ansible.builtin.command: node --version
+  register: node_version
+  changed_when: false
+  failed_when: node_version.rc != 0
+
+- name: Verify pnpm is installed
+  ansible.builtin.command: pnpm --version
+  register: pnpm_version
+  changed_when: false
+  failed_when: pnpm_version.rc != 0
+
+- name: Verify cloudflared is installed (if tunnel configured)
+  ansible.builtin.command: cloudflared --version
+  register: cloudflared_version
+  changed_when: false
+  failed_when: cloudflared_version.rc != 0
+  when: cloudflared_tunnel_token | length > 0 or cloudflared_tunnel_id | length > 0
+
+- name: Get list of listening ports
+  ansible.builtin.command: ss -tlnp
+  register: listening_ports
+  changed_when: false
+
+- name: Display verification summary
+  ansible.builtin.debug:
+    msg: |
+      ═══════════════════════════════════════════════════════════
+      ✓ Installation Verification Complete - All Checks Passed!
+      ═══════════════════════════════════════════════════════════
+
+      Security Status:
+      • UFW Firewall: ACTIVE (SSH port 22 only)
+      • fail2ban: ACTIVE (SSH brute-force protection)
+      • Docker isolation: ACTIVE (DOCKER-USER chain configured)
+
+      Installed Components:
+      • OpenClaw: {{ openclaw_version.stdout }}
+      • Node.js: {{ node_version.stdout }}
+      • pnpm: {{ pnpm_version.stdout }}
+      • Docker: Running
+      {% if cloudflared_version.stdout is defined %}
+      • cloudflared: {{ cloudflared_version.stdout }}
+      {% endif %}
+
+      Configuration:
+      • User: {{ openclaw_user }}
+      • Home: {{ openclaw_home }}
+      • Config: {{ openclaw_config_dir }}
+      • Port: {{ openclaw_port }}
+
+      Next Steps:
+      1. Switch to openclaw user: sudo su - {{ openclaw_user }}
+      2. Configure OpenClaw: nano ~/.openclaw/config.yml
+      3. Run onboarding: openclaw onboard --install-daemon
+      {% if cloudflared_tunnel_token | length == 0 and cloudflared_tunnel_id | length == 0 %}
+      4. (Optional) Setup Cloudflare Tunnel - see docs/configuration.md
+      {% endif %}
+
+      Documentation: https://github.com/openclaw/openclaw
+      ═══════════════════════════════════════════════════════════

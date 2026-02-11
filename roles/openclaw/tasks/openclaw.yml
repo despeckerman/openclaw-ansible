@@ -75,6 +75,14 @@
 # We also do NOT install the systemd service - openclaw onboard --install-daemon will do that
 # The .openclaw directory structure is created above, but config and daemon are user-initiated
 
+- name: Deploy health check script
+  ansible.builtin.copy:
+    src: openclaw-healthcheck.sh
+    dest: /usr/local/bin/openclaw-healthcheck
+    owner: root
+    group: root
+    mode: '0755'
+
 - name: Display configuration note
   ansible.builtin.debug:
     msg: |
@@ -88,3 +96,5 @@
       - Create configuration files (~/.openclaw/openclaw.json)
       - Guide you through provider setup
       - Install and start the daemon service automatically
+
+      Health check: Run 'openclaw-healthcheck' anytime to verify system status

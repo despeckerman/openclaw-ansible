@@ -1,0 +1,19 @@
+---
+version: 2
+updates:
+  # Keep GitHub Actions up to date
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+
+  # Note: Ansible collections are managed in requirements.yml
+  # Dependabot doesn't directly support Ansible Galaxy
+  # Manual updates needed or use ansible-galaxy collection install --upgrade

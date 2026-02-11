@@ -12,18 +12,59 @@
     COLORTERM: truecolor
 
   pre_tasks:
+    - name: Display installation banner
+      ansible.builtin.debug:
+        msg: |
+          ═══════════════════════════════════════════════════════════
+          🦞 OpenClaw Automated Installation
+          ═══════════════════════════════════════════════════════════
+
+          This playbook will install and configure:
+          • Docker CE with security hardening
+          • UFW firewall with fail2ban
+          • Cloudflare Tunnel (optional)
+          • Node.js {{ nodejs_version }} and pnpm
+          • OpenClaw AI Gateway ({{ openclaw_install_mode }} mode)
+
+          Estimated time: 10-15 minutes
+          ═══════════════════════════════════════════════════════════
+
     - name: Enable color terminal
       ansible.builtin.set_fact:
         ansible_env: "{{ ansible_env | combine({'TERM': 'xterm-256color', 'COLORTERM': 'truecolor'}) }}"
 
     - name: Verify OS is Debian/Ubuntu
       ansible.builtin.fail:
-        msg: "This playbook only supports Debian/Ubuntu Linux (detected: {{ ansible_distribution }})"
+        msg: |
+          ✗ Unsupported Operating System
+
+          This playbook only supports Debian/Ubuntu Linux
+          Detected: {{ ansible_distribution }} {{ ansible_distribution_version }}
+
+          Supported distributions:
+          • Ubuntu 20.04, 22.04, 24.04
+          • Debian 11, 12
+
+          For other distributions, please visit:
+          https://github.com/openclaw/openclaw
       when: ansible_os_family != 'Debian'
 
     - name: Display detected OS
       ansible.builtin.debug:
-        msg: "Detected: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+        msg: |
+          ✓ System validation passed
+          OS: {{ ansible_distribution }} {{ ansible_distribution_version }}
+          Architecture: {{ ansible_architecture }}
+
+    - name: Display progress - System preparation
+      ansible.builtin.debug:
+        msg: |
+          ───────────────────────────────────────────────────────────
+          [1/7] System Preparation
+          ───────────────────────────────────────────────────────────
+          • Updating package cache
+          • Upgrading system packages
+          • Installing prerequisites
 
     - name: Update apt cache and upgrade packages
       ansible.builtin.apt:
@@ -75,6 +116,22 @@
     - openclaw
 
   post_tasks:
+    - name: Display progress - Verification
+      ansible.builtin.debug:
+        msg: |
+          ───────────────────────────────────────────────────────────
+          [7/7] Post-Installation Verification
+          ───────────────────────────────────────────────────────────
+          • Verifying OpenClaw installation
+          • Checking security configuration
+          • Validating services
+
+    - name: Run post-installation verification
+      ansible.builtin.include_role:
+        name: openclaw
+        tasks_from: verify
+      tags: verify
+
     - name: Copy ASCII art script
       ansible.builtin.copy:
         src: roles/openclaw/files/show-lobster.sh

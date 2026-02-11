@@ -43,9 +43,10 @@
     state: present
 
 - name: Install pnpm globally
-  ansible.builtin.command: npm install -g pnpm
-  args:
-    creates: /usr/local/bin/pnpm
+  community.general.npm:
+    name: pnpm
+    global: true
+    state: present
 
 - name: Verify Node.js installation
   ansible.builtin.command: node --version

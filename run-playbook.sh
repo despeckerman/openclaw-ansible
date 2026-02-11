@@ -1,5 +1,17 @@
 #!/bin/bash
-set -e
+set -euo pipefail
+
+# Colors
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+echo "════════════════════════════════════════════════"
+echo "  OpenClaw Ansible Playbook"
+echo "  Estimated time: 10-15 minutes"
+echo "════════════════════════════════════════════════"
+echo ""
 
 # Run the Ansible playbook
 if [ "$EUID" -eq 0 ]; then
@@ -37,6 +49,45 @@ if [ $PLAYBOOK_EXIT -eq 0 ]; then
     echo "═══════════════════════════════════════════════════════════"
     echo ""
 else
-    echo "❌ Playbook failed with exit code $PLAYBOOK_EXIT"
+    echo ""
+    echo -e "${RED}════════════════════════════════════════════════${NC}"
+    echo -e "${RED}✗ Installation failed (exit code: $PLAYBOOK_EXIT)${NC}"
+    echo -e "${RED}════════════════════════════════════════════════${NC}"
+    echo ""
+    echo "Common issues and solutions:"
+    echo ""
+
+    case $PLAYBOOK_EXIT in
+        2)
+            echo -e "${YELLOW}Syntax Error:${NC}"
+            echo "  • Check playbook syntax: ansible-playbook playbook.yml --syntax-check"
+            echo "  • Ensure all required files are present"
+            ;;
+        4)
+            echo -e "${YELLOW}Connection or Privilege Error:${NC}"
+            echo "  • Ensure you have sudo access: sudo -v"
+            echo "  • Check if running as correct user"
+            echo "  • Verify sudo password was entered correctly"
+            ;;
+        99)
+            echo -e "${YELLOW}Unsupported Operating System:${NC}"
+            echo "  • This playbook only supports Debian/Ubuntu"
+            echo "  • Detected OS may not be compatible"
+            ;;
+        *)
+            echo -e "${YELLOW}General Error:${NC}"
+            echo "  • Review error messages above"
+            echo "  • Check system logs: journalctl -xe"
+            echo "  • Verify internet connectivity"
+            echo "  • Ensure sufficient disk space (10GB+)"
+            ;;
+    esac
+
+    echo ""
+    echo "For help and troubleshooting:"
+    echo "  • Documentation: https://github.com/openclaw/openclaw-ansible"
+    echo "  • Report issues: https://github.com/openclaw/openclaw-ansible/issues"
+    echo ""
+
     exit $PLAYBOOK_EXIT
 fi

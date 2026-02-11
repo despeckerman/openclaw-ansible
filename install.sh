@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
 # OpenClaw Ansible Installer (Linux Only)
 
@@ -14,11 +14,73 @@ RED='\033[0;31m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
+# Cleanup function
+cleanup() {
+    local exit_code=$?
+    if [ $exit_code -ne 0 ]; then
+        echo ""
+        echo -e "${RED}════════════════════════════════════════${NC}"
+        echo -e "${RED}✗ Installation failed (exit code: $exit_code)${NC}"
+        echo -e "${RED}════════════════════════════════════════${NC}"
+        echo ""
+        echo "Check the error messages above for details."
+        echo "For help, visit: https://github.com/openclaw/openclaw-ansible/issues"
+    fi
+    rm -rf "$TEMP_DIR" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# Prerequisites check function
+check_prerequisites() {
+    echo -e "${YELLOW}Checking system requirements...${NC}"
+
+    # Check disk space (10GB minimum)
+    local available_space
+    available_space=$(df / | tail -1 | awk '{print $4}')
+    local available_gb=$((available_space / 1024 / 1024))
+
+    if [ "$available_space" -lt 10485760 ]; then
+        echo -e "${RED}✗ Insufficient disk space${NC}"
+        echo "  Need: 10GB, Available: ${available_gb}GB"
+        exit 1
+    else
+        echo -e "${GREEN}✓ Disk space: ${available_gb}GB available${NC}"
+    fi
+
+    # Check memory (2GB recommended)
+    local available_memory
+    available_memory=$(free -m | awk 'NR==2 {print $2}')
+
+    if [ "$available_memory" -lt 2048 ]; then
+        echo -e "${YELLOW}⚠  Warning: Low memory detected (${available_memory}MB)${NC}"
+        echo -e "${YELLOW}   Recommended: 2GB+ for optimal performance${NC}"
+    else
+        echo -e "${GREEN}✓ Memory: ${available_memory}MB available${NC}"
+    fi
+
+    # Check internet connectivity
+    if ! ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; then
+        echo -e "${RED}✗ No internet connectivity${NC}"
+        echo "  Internet connection is required for installation"
+        exit 1
+    else
+        echo -e "${GREEN}✓ Internet connectivity: OK${NC}"
+    fi
+
+    echo -e "${GREEN}✓ All prerequisites met${NC}"
+    echo ""
+}
+
 echo -e "${GREEN}╔════════════════════════════════════════╗${NC}"
 echo -e "${GREEN}║   OpenClaw Ansible Installer           ║${NC}"
 echo -e "${GREEN}║   Linux (Debian/Ubuntu) Only           ║${NC}"
 echo -e "${GREEN}╚════════════════════════════════════════╝${NC}"
 echo ""
+echo "Estimated installation time: 10-15 minutes"
+echo ""
+
+# Check prerequisites
+check_prerequisites
 
 # Verify Linux with apt
 if ! command -v apt-get &> /dev/null; then
@@ -100,10 +162,17 @@ echo ""
 
 ./run-playbook.sh $ANSIBLE_EXTRA_VARS
 
+# Cleanup will be handled by trap
 cd /
-rm -rf "$TEMP_DIR"
 
 echo ""
 echo -e "${GREEN}════════════════════════════════════════${NC}"
-echo -e "${GREEN}Installation complete!${NC}"
+echo -e "${GREEN}✓ Installation complete!${NC}"
 echo -e "${GREEN}════════════════════════════════════════${NC}"
+echo ""
+echo "Next steps:"
+echo "1. Switch to openclaw user: sudo su - openclaw"
+echo "2. Run onboarding: openclaw onboard --install-daemon"
+echo "3. Check system health: openclaw-healthcheck"
+echo ""
+echo "Documentation: https://github.com/openclaw/openclaw"

@@ -1,0 +1,54 @@
+---
+galaxy_info:
+  role_name: openclaw
+  author: OpenClaw Contributors
+  description: Deploy security-hardened OpenClaw AI Gateway with Docker, Node.js, and Cloudflare Tunnel
+  company: OpenClaw
+
+  license: MIT
+
+  min_ansible_version: "2.14"
+
+  platforms:
+    - name: Ubuntu
+      versions:
+        - focal    # 20.04 LTS
+        - jammy    # 22.04 LTS
+        - noble    # 24.04 LTS
+    - name: Debian
+      versions:
+        - bullseye  # 11
+        - bookworm  # 12
+
+  galaxy_tags:
+    - openclaw
+    - ai
+    - gateway
+    - docker
+    - security
+    - cloudflare
+    - tunnel
+    - nodejs
+    - firewall
+    - hardening
+    - ufw
+    - fail2ban
+    - automation
+    - messaging
+    - whatsapp
+    - telegram
+
+  # Role information
+  categories:
+    - application
+    - cloud
+    - security
+    - networking
+
+dependencies: []
+
+# Collection requirements
+collections:
+  - community.docker
+  - community.general
+  - ansible.posix

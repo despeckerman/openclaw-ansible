@@ -68,3 +68,28 @@ jobs:
 
       - name: Ansible syntax check
         run: ansible-playbook playbook.yml --syntax-check
+
+  security-scan:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run shellcheck on scripts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          find . -name "*.sh" -type f -exec shellcheck --severity=warning {} +
+
+      - name: Scan for secrets
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ${{ github.event.repository.default_branch }}
+          head: HEAD
+
+      - name: Ansible security audit
+        run: |
+          pip install ansible-lint
+          ansible-lint --profile=production playbook.yml

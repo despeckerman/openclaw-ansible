@@ -1,21 +1,93 @@
 ---
+- name: Validate configuration variables
+  ansible.builtin.include_tasks: validate.yml
+  tags: validate
+
+- name: Display progress - System tools
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [2/7] System Tools Installation
+      ───────────────────────────────────────────────────────────
+      • Installing essential packages and utilities
+      • Configuring shell environment
+      • Setting up development tools
+
 - name: Include system tools installation tasks
   ansible.builtin.include_tasks: system-tools.yml
+
+- name: Display progress - Cloudflare Tunnel
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [3/7] Cloudflare Tunnel Setup
+      ───────────────────────────────────────────────────────────
+      • Installing cloudflared
+      • Configuring tunnel (if token provided)
 
 - name: Include Cloudflare Tunnel installation tasks
   ansible.builtin.include_tasks: cloudflared.yml
 
+- name: Display progress - User creation
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [4/7] User Configuration
+      ───────────────────────────────────────────────────────────
+      • Creating {{ openclaw_user }} system user
+      • Configuring sudo permissions
+      • Setting up systemd user session
+
 - name: Include user creation tasks
   ansible.builtin.include_tasks: user.yml
+
+- name: Display progress - Docker
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [5/7] Docker Installation
+      ───────────────────────────────────────────────────────────
+      • Installing Docker CE
+      • Configuring Docker daemon
+      • Adding user to docker group
 
 - name: Include Docker installation tasks
   ansible.builtin.include_tasks: docker.yml
 
+- name: Display progress - Firewall
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [5.5/7] Security Hardening
+      ───────────────────────────────────────────────────────────
+      • Configuring UFW firewall
+      • Setting up fail2ban
+      • Enabling Docker network isolation
+
 - name: Include firewall configuration tasks
   ansible.builtin.include_tasks: firewall.yml
 
+- name: Display progress - Node.js
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [6/7] Node.js Runtime
+      ───────────────────────────────────────────────────────────
+      • Installing Node.js {{ nodejs_version }}
+      • Installing pnpm package manager
+
 - name: Include Node.js installation tasks
   ansible.builtin.include_tasks: nodejs.yml
+
+- name: Display progress - OpenClaw
+  ansible.builtin.debug:
+    msg: |
+      ───────────────────────────────────────────────────────────
+      [6.5/7] OpenClaw Installation ({{ openclaw_install_mode }} mode)
+      ───────────────────────────────────────────────────────────
+      • Creating directory structure
+      • Installing OpenClaw
+      • Configuring environment
 
 - name: Include OpenClaw setup tasks
   ansible.builtin.include_tasks: openclaw.yml
