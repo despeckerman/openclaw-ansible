@@ -34,20 +34,11 @@
       ansible.builtin.command: cloudflared service install {{ cloudflared_tunnel_token }}
       args:
         creates: /etc/systemd/system/cloudflared.service
-      register: cloudflared_install_result
-
-    - name: Enable and start cloudflared service
-      ansible.builtin.systemd:
-        name: cloudflared
-        enabled: true
-        state: started
-        daemon_reload: true
-      when: cloudflared_install_result.changed
+      notify: Enable and start cloudflared
 
     - name: Display tunnel status
       ansible.builtin.debug:
         msg: "Cloudflare Tunnel installed and started with provided token"
-      when: cloudflared_install_result.changed
 
 - name: Display manual setup instructions (if no token provided)
   ansible.builtin.debug:

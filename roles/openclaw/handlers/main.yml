@@ -8,3 +8,10 @@
   ansible.builtin.systemd:
     name: fail2ban
     state: restarted
+
+- name: Enable and start cloudflared
+  ansible.builtin.systemd:
+    name: cloudflared
+    enabled: true
+    state: started
+    daemon_reload: true

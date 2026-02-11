@@ -35,7 +35,6 @@
     - name: Display upgrade results
       ansible.builtin.debug:
         msg: "✅ System packages updated and upgraded"
-      when: apt_upgrade_result.changed
 
     - name: Install ACL for privilege escalation
       ansible.builtin.package:
@@ -66,7 +65,11 @@
 
     - name: Add Homebrew to PATH for current session
       ansible.builtin.set_fact:
-        ansible_env: "{{ ansible_env | combine({'PATH': '/home/linuxbrew/.linuxbrew/bin:' + (ansible_env.PATH | default(lookup('env', 'PATH')))}) }}"
+        ansible_env: >-
+          {{ ansible_env | combine({
+            'PATH': '/home/linuxbrew/.linuxbrew/bin:'
+            + (ansible_env.PATH | default(lookup('env', 'PATH')))
+          }) }}
 
   roles:
     - openclaw
