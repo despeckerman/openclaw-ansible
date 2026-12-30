@@ -1,0 +1,10 @@
+---
+# sudo install -Dm600 vars/examples/cloudflare.yml /etc/openclaw/vars.yml
+# Steps to obtain these values: docs/configuration.md
+openclaw_remote_access: cloudflare
+cloudflared_tunnel_token: ""
+cloudflare_hostname: openclaw.example.com
+cloudflare_access_team_domain: example.cloudflareaccess.com
+cloudflare_access_aud: ""
+cloudflare_access_allowed_emails:
+  - you@example.com

@@ -1,109 +1,55 @@
 #!/bin/bash
-set -e
+# One-command OpenClaw installer for Debian 13 and Ubuntu 24.04 / 26.04.
+# Arguments go to ansible-playbook, e.g.:
+#   curl -fsSL .../install.sh | bash -s -- -e openclaw_remote_access=tailscale
+set -euo pipefail
 
-# OpenClaw Ansible Installer (Linux Only)
+REPO_URL=${OPENCLAW_ANSIBLE_REPO:-https://github.com/despeckerman/openclaw-ansible.git}
+REPO_REF=${OPENCLAW_ANSIBLE_REF:-main}
 
-export TERM=xterm-256color
-export COLORTERM=truecolor
+# In a function so a truncated download runs nothing.
+main() {
+    local supported="Debian 13, Ubuntu 24.04 and Ubuntu 26.04"
+    # shellcheck source=/dev/null
+    . /etc/os-release
+    case "${ID:-}-${VERSION_ID:-}" in
+        debian-13* | ubuntu-24.04 | ubuntu-26.04) ;;
+        *) echo "Unsupported system: ${PRETTY_NAME:-unknown}. Supported: $supported." >&2; exit 1 ;;
+    esac
 
-TEMP_DIR=$(mktemp -d)
-
-# Colors
-GREEN='\033[0;32m'
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-NC='\033[0m'
-
-echo -e "${GREEN}╔════════════════════════════════════════╗${NC}"
-echo -e "${GREEN}║   OpenClaw Ansible Installer           ║${NC}"
-echo -e "${GREEN}║   Linux (Debian/Ubuntu) Only           ║${NC}"
-echo -e "${GREEN}╚════════════════════════════════════════╝${NC}"
-echo ""
-
-# Verify Linux with apt
-if ! command -v apt-get &> /dev/null; then
-    echo -e "${RED}Error: This installer only supports Debian/Ubuntu Linux${NC}"
-    echo -e "${RED}Detected OS: $(uname -s)${NC}"
-    exit 1
-fi
-
-echo -e "${GREEN}Detected: Debian/Ubuntu Linux${NC}"
-
-# Check sudo
-if [ "$EUID" -eq 0 ]; then
-    SUDO=""
-    ANSIBLE_EXTRA_VARS="-e ansible_become=false"
-else
-    if ! command -v sudo &> /dev/null; then
-        echo -e "${RED}Error: sudo is not installed${NC}"
+    local avail
+    avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+    if [ "$avail" -lt 10 ]; then
+        echo "At least 10 GB of free disk space is needed; $avail GB available." >&2
         exit 1
     fi
-    SUDO="sudo"
-    ANSIBLE_EXTRA_VARS="--ask-become-pass"
-fi
 
-echo -e "${GREEN}[1/5] Installing prerequisites...${NC}"
+    local sudo=()
+    if [ "$EUID" -ne 0 ]; then
+        command -v sudo >/dev/null || { echo "Run as root, or install sudo first." >&2; exit 1; }
+        sudo=(sudo)
+    fi
 
-# Install Python3 and pipx if not present
-if ! command -v python3 &> /dev/null; then
-    echo -e "${YELLOW}Installing Python3...${NC}"
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y python3 python3-pip python3-venv git
-else
-    echo -e "${GREEN}✓ Python3 already installed${NC}"
-fi
+    echo "Installing prerequisites..."
+    "${sudo[@]}" apt-get update -qq
+    # sudo is needed even as root: Ansible uses it to become the openclaw user.
+    "${sudo[@]}" env DEBIAN_FRONTEND=noninteractive \
+        apt-get install -y -qq ca-certificates git pipx python3 sudo >/dev/null
 
-# Install pipx
-if ! command -v pipx &> /dev/null; then
-    echo -e "${YELLOW}Installing pipx...${NC}"
-    $SUDO apt-get update -qq
-    $SUDO apt-get install -y pipx
-
-    # Ensure pipx path is available
-    pipx ensurepath
-
-    # Add pipx to current PATH for this session
+    # Distribution packages lag too far behind. The full `ansible` package
+    # bundles the collections, so nothing depends on galaxy.ansible.com.
+    echo "Installing Ansible..."
     export PATH="$HOME/.local/bin:$PATH"
+    pipx install --force --include-deps ansible >/dev/null
 
-    echo -e "${GREEN}✓ pipx installed${NC}"
-else
-    echo -e "${GREEN}✓ pipx already installed${NC}"
-fi
+    local dir
+    dir=$(mktemp -d)
+    # shellcheck disable=SC2064
+    trap "rm -rf '$dir'" EXIT
+    git clone -q --depth 1 --branch "$REPO_REF" "$REPO_URL" "$dir/openclaw-ansible"
+    cd "$dir/openclaw-ansible"
 
-# Install Ansible via pipx
-echo -e "${GREEN}[2/5] Installing Ansible...${NC}"
-if ! command -v ansible-playbook &> /dev/null; then
-    echo -e "${YELLOW}Installing Ansible via pipx (latest version)...${NC}"
-    pipx install ansible --include-deps --force
-    echo -e "${GREEN}✓ Ansible installed${NC}"
-else
-    ANSIBLE_VERSION=$(ansible --version | head -n1)
-    echo -e "${GREEN}✓ Ansible already installed: ${ANSIBLE_VERSION}${NC}"
-fi
+    ./run-playbook.sh "$@"
+}
 
-# Ensure ansible is in PATH
-export PATH="$HOME/.local/bin:$PATH"
-
-echo -e "${GREEN}[3/5] Downloading playbook...${NC}"
-cd "$TEMP_DIR"
-git clone https://github.com/openclaw/openclaw-ansible.git
-cd openclaw-ansible
-
-echo -e "${GREEN}[4/5] Installing Ansible collections...${NC}"
-ansible-galaxy collection install -r requirements.yml
-
-echo -e "${GREEN}[5/5] Running Ansible playbook...${NC}"
-if [ "$EUID" -ne 0 ]; then
-    echo -e "${YELLOW}You will be prompted for your sudo password.${NC}"
-fi
-echo ""
-
-./run-playbook.sh $ANSIBLE_EXTRA_VARS
-
-cd /
-rm -rf "$TEMP_DIR"
-
-echo ""
-echo -e "${GREEN}════════════════════════════════════════${NC}"
-echo -e "${GREEN}Installation complete!${NC}"
-echo -e "${GREEN}════════════════════════════════════════${NC}"
+main "$@"

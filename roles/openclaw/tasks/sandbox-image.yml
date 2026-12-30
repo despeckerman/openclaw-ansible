@@ -1,0 +1,34 @@
+---
+- name: Build the sandbox image
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  vars:
+    openclaw_sandbox_image: openclaw-sandbox:trixie-slim
+  block:
+    - name: Check for the sandbox image
+      ansible.builtin.command: "{{ openclaw_sandbox_backend }} image inspect {{ openclaw_sandbox_image }}"
+      args:
+        chdir: "{{ openclaw_home }}"
+      register: openclaw_image
+      changed_when: false
+      failed_when: false
+
+    # pnpm keeps each global package in a hashed directory; its launcher names
+    # it. In development mode the launcher is a link into the checkout.
+    - name: Find the installed package
+      ansible.builtin.shell:
+        cmd: |
+          target=$(sed -n 's/^# cmd-shim-target=//p' {{ openclaw_bin }})
+          dirname "${target:-$(realpath {{ openclaw_bin }})}"
+      register: openclaw_package
+      changed_when: false
+
+    - name: Build the image
+      ansible.builtin.command: >-
+        {{ openclaw_sandbox_backend }} build -t {{ openclaw_sandbox_image }}
+        {{ openclaw_package.stdout }}/scripts/docker/sandbox
+      args:
+        chdir: "{{ openclaw_home }}"
+      changed_when: true
+      when: openclaw_image.rc != 0 or openclaw_needs_install

@@ -1,0 +1,54 @@
+---
+- name: Check the operating system
+  ansible.builtin.assert:
+    that: openclaw_release in openclaw_supported_releases
+    fail_msg: "Unsupported OS: {{ openclaw_release }}. Supported: {{ openclaw_supported_releases | join(', ') }}"
+    quiet: true
+  vars:
+    openclaw_release: >-
+      {{ ansible_facts['distribution'] }}
+      {{ (ansible_facts['distribution'] == 'Ubuntu')
+         | ternary(ansible_facts['distribution_version'], ansible_facts['distribution_major_version']) }}
+
+- name: Check the architecture
+  ansible.builtin.assert:
+    that: ansible_facts['architecture'] in ['x86_64', 'aarch64']
+    fail_msg: "Unsupported architecture: {{ ansible_facts['architecture'] }}"
+    quiet: true
+
+- name: Check settings
+  ansible.builtin.assert:
+    that:
+      - openclaw_remote_access in ['none', 'tailscale', 'cloudflare']
+      - openclaw_install_mode in ['release', 'development']
+      - openclaw_sandbox_backend in ['podman', 'docker', 'none']
+      - openclaw_sandbox_mode in ['non-main', 'all']
+      - openclaw_ssh_password_auth | string | lower in ['auto', 'true', 'false']
+      - openclaw_user is match('^[a-z_][a-z0-9_-]*$')
+      - openclaw_user != 'root'
+      - openclaw_home is match('^/')
+      - openclaw_port | int >= 1024 and openclaw_port | int <= 65535
+      - nodejs_version in ['24.x', '26.x']
+    quiet: true
+
+- name: Require Cloudflare Access settings
+  ansible.builtin.assert:
+    that:
+      - cloudflared_tunnel_token | length > 0
+      - cloudflare_hostname is match('^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$')
+      - cloudflare_access_team_domain is match('^[a-zA-Z0-9-]+\.cloudflareaccess\.com$')
+      - cloudflare_access_aud | length > 0
+      - cloudflare_access_allowed_emails | length > 0
+    fail_msg: >-
+      openclaw_remote_access=cloudflare needs cloudflared_tunnel_token, cloudflare_hostname,
+      cloudflare_access_team_domain (name.cloudflareaccess.com), cloudflare_access_aud and
+      cloudflare_access_allowed_emails. See docs/configuration.md.
+    quiet: true
+  when: openclaw_remote_access == 'cloudflare'
+
+- name: Closing public SSH needs Tailscale
+  ansible.builtin.assert:
+    that: openclaw_remote_access == 'tailscale'
+    fail_msg: openclaw_ssh_public=false would lock you out unless openclaw_remote_access=tailscale.
+    quiet: true
+  when: not openclaw_ssh_public | bool

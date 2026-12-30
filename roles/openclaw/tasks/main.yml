@@ -1,21 +1,53 @@
 ---
-- name: Include system tools installation tasks
-  ansible.builtin.include_tasks: system-tools.yml
+# Order matters: the firewall is up before anything that can open a port, and
+# remote access is connected before the gateway is told to use it.
+- name: Validate settings
+  ansible.builtin.import_tasks: validate.yml
+  tags: always
 
-- name: Include Cloudflare Tunnel installation tasks
-  ansible.builtin.include_tasks: cloudflared.yml
+- name: Prepare the operating system
+  ansible.builtin.import_tasks: system.yml
 
-- name: Include user creation tasks
-  ansible.builtin.include_tasks: user.yml
+- name: Harden SSH
+  ansible.builtin.import_tasks: ssh.yml
 
-- name: Include Docker installation tasks
-  ansible.builtin.include_tasks: docker.yml
+- name: Configure the firewall
+  ansible.builtin.import_tasks: firewall.yml
 
-- name: Include firewall configuration tasks
-  ansible.builtin.include_tasks: firewall.yml
+- name: Create the service user
+  ansible.builtin.import_tasks: user.yml
 
-- name: Include Node.js installation tasks
-  ansible.builtin.include_tasks: nodejs.yml
+- name: Install Node.js
+  ansible.builtin.import_tasks: nodejs.yml
 
-- name: Include OpenClaw setup tasks
-  ansible.builtin.include_tasks: openclaw.yml
+- name: Install the sandbox backend
+  ansible.builtin.include_tasks: "sandbox-{{ openclaw_sandbox_backend }}.yml"
+  when: openclaw_sandbox_backend != 'none'
+
+# Services must see their new users, limits and rules before they are used.
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Install OpenClaw
+  ansible.builtin.include_tasks: "openclaw-{{ openclaw_install_mode }}.yml"
+
+- name: Build the sandbox image
+  ansible.builtin.include_tasks: sandbox-image.yml
+  when: openclaw_sandbox_backend != 'none' and openclaw_sandbox_build_image | bool
+
+- name: Set up Tailscale
+  ansible.builtin.include_tasks: tailscale.yml
+  when: openclaw_remote_access == 'tailscale'
+
+- name: Configure and start the gateway
+  ansible.builtin.import_tasks: gateway.yml
+
+# After the gateway, so the public hostname never fronts an unconfigured one.
+- name: Set up Cloudflare Tunnel
+  ansible.builtin.import_tasks: cloudflared.yml
+
+- name: Schedule backups
+  ansible.builtin.import_tasks: backup.yml
+
+- name: Verify the installation
+  ansible.builtin.import_tasks: verify.yml

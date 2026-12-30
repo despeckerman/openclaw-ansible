@@ -1,0 +1,46 @@
+#!/bin/bash
+# Managed by Ansible. Exits 1 if any check fails.
+set -uo pipefail
+[ "$EUID" -eq 0 ] || exec sudo "$0" "$@"
+
+failed=0
+check() {
+    local name=$1; shift
+    if "$@" >/dev/null 2>&1; then echo "ok    $name"; else echo "FAIL  $name"; failed=1; fi
+}
+as_openclaw() { sudo -iu {{ openclaw_user }} -- "$@"; }
+gateway_active() { as_openclaw systemctl --user is-active --quiet openclaw-gateway; }
+gateway_ready() { curl -fsS --noproxy '*' -m 10 http://127.0.0.1:{{ openclaw_port }}/readyz; }
+loopback_only() {
+    local addrs
+    addrs=$(ss -Hltn 'sport = :{{ openclaw_port }}' | awk '{print $4}')
+    [ -n "$addrs" ] && ! grep -qvE '^(127\.0\.0\.1|\[::1\]):' <<<"$addrs"
+}
+ufw_active() { ufw status | grep -q '^Status: active'; }
+no_sudo() { ! sudo -l -U {{ openclaw_user }} 2>/dev/null | grep -q 'may run the following'; }
+docker_isolated() { iptables -S DOCKER-USER | grep -q -- '-j DROP'; }
+tailscale_up() { [ "$(tailscale status --json --peers=false | jq -r .BackendState)" = Running ]; }
+
+echo "openclaw $(as_openclaw openclaw --version 2>/dev/null | head -1), node $(node --version)"
+check "gateway service running" gateway_active
+check "gateway ready" gateway_ready
+check "gateway bound to loopback only" loopback_only
+check "firewall active" ufw_active
+check "fail2ban running" systemctl is-active --quiet fail2ban
+check "service user has no sudo rights" no_sudo
+{% if openclaw_backup_enabled | bool %}
+check "backup timer active" systemctl is-active --quiet openclaw-backup.timer
+{% endif %}
+{% if openclaw_sandbox_backend == 'docker' %}
+check "container ports blocked externally" docker_isolated
+{% endif %}
+{% if openclaw_sandbox_backend != 'none' and openclaw_sandbox_build_image | bool %}
+check "sandbox image present" as_openclaw {{ openclaw_sandbox_backend }} image inspect openclaw-sandbox:trixie-slim
+{% endif %}
+{% if openclaw_remote_access == 'cloudflare' %}
+check "cloudflared running" systemctl is-active --quiet cloudflared
+{% elif openclaw_remote_access == 'tailscale' and openclaw_tailscale_up | default(false) %}
+check "tailscale connected" tailscale_up
+{% endif %}
+[ -e /var/run/reboot-required ] && echo "note  a reboot is needed to finish system updates"
+exit $failed

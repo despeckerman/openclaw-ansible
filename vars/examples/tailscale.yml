@@ -1,0 +1,5 @@
+---
+# sudo install -Dm600 vars/examples/tailscale.yml /etc/openclaw/vars.yml
+openclaw_remote_access: tailscale
+tailscale_auth_key: ""          # empty: run `sudo tailscale up` yourself, then re-run
+# openclaw_ssh_public: false    # close public SSH once Tailscale is connected

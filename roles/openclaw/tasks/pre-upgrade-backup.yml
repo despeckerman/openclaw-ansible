@@ -1,0 +1,16 @@
+---
+- name: Check for existing configuration
+  ansible.builtin.stat:
+    path: "{{ openclaw_state_dir }}/openclaw.json"
+  register: openclaw_existing_config
+
+- name: Create the backup directory
+  ansible.builtin.file:
+    path: "{{ openclaw_backup_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Create a verified backup
+  ansible.builtin.command: "{{ openclaw_bin }} backup create --verify --output {{ openclaw_backup_dir }}"
+  changed_when: true
+  when: openclaw_existing_config.stat.exists

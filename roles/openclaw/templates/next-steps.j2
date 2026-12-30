@@ -1,0 +1,17 @@
+Next steps
+{% if openclaw_remote_access == 'tailscale' and not openclaw_tailscale_up | default(false) %}
+* Tailscale is not connected. Run `sudo tailscale up`, then ./run-playbook.sh again.
+{% endif %}
+* Connect a model:     sudo -iu {{ openclaw_user }} openclaw onboard
+* Connect a channel:   sudo -iu {{ openclaw_user }} openclaw channels add
+* Audit the setup:     sudo -iu {{ openclaw_user }} openclaw security audit --deep
+{% if openclaw_remote_access == 'cloudflare' %}
+* Open https://{{ cloudflare_hostname }}, then approve the browser:
+                       sudo -iu {{ openclaw_user }} openclaw devices list
+{% else %}
+* Open the Control UI: sudo -iu {{ openclaw_user }} openclaw dashboard --no-open
+{% if openclaw_remote_access == 'none' %}
+  after forwarding:    ssh -L {{ openclaw_port }}:127.0.0.1:{{ openclaw_port }} <admin>@<this-host>
+{% endif %}
+{% endif %}
+* Check health:        sudo openclaw-healthcheck

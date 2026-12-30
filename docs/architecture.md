@@ -1,149 +1,35 @@
 ---
 title: Architecture
-description: Technical implementation details
+description: Components, task order and file locations
 ---
 
 # Architecture
 
-## Component Overview
-
 ```
-┌─────────────────────────────────────────┐
-│ Cloudflare Tunnel (outbound only)       │
-│ Secure access via Cloudflare edge       │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────┴──────────────────────────┐
-│ UFW Firewall (SSH only)                 │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────┴──────────────────────────┐
-│ DOCKER-USER Chain (iptables)            │
-│ Blocks all external container access    │
-└──────────────┬──────────────────────────┘
-               │
-┌──────────────┴──────────────────────────┐
-│ OpenClaw (pnpm global)                  │
-│ User: openclaw                          │
-│ Port: 127.0.0.1:3000                    │
-└──────────────────────────────────────────┘
+SSH tunnel ───────────────────────────┐
+Tailscale ── tailscaled (Serve) ──────┼─► 127.0.0.1:18789  OpenClaw gateway
+Cloudflare Access ── cloudflared ─────┘    (systemd user service of `openclaw`)
+                                                 └─► sandboxes: rootless Podman or Docker
 ```
 
-## File Structure
+## Task order
 
-```
-/home/openclaw/
-├── .openclaw/
-│   ├── sessions/
-│   ├── credentials/    (mode: 0700)
-│   ├── data/
-│   └── logs/
-├── .local/
-│   ├── bin/
-│   │   └── openclaw    (symlink in dev mode)
-│   └── share/pnpm/
-└── code/               (dev mode only)
-    └── openclaw/
+`install.sh` installs Ansible with pipx and runs `run-playbook.sh`, which asks for the access method on the first run. The role then runs: validate, system, ssh, firewall, user, Node.js, sandbox backend, OpenClaw, sandbox image, Tailscale, gateway, cloudflared, backup, verify.
 
-/etc/cloudflared/
-└── config.yml
+The firewall is up before anything can open a port. Tailscale connects before the gateway, which will not start in Serve mode without it. cloudflared starts after the gateway, so the hostname never fronts an unconfigured one.
 
-/etc/docker/
-└── daemon.json
+## Why a systemd user service
 
-/etc/ufw/
-└── after.rules         (DOCKER-USER chain)
-```
+It is OpenClaw's own supported layout: `openclaw gateway`, `doctor` and `update` manage the unit themselves. Lingering keeps it running without a login.
 
-## Service Management
+## Files
 
-OpenClaw runs as a systemd user service installed by `openclaw onboard --install-daemon`:
-
-```bash
-systemd → openclaw (pnpm global binary or dev symlink)
-```
-
-Cloudflare Tunnel runs as a system service:
-
-```bash
-systemd → cloudflared → outbound to Cloudflare edge
-```
-
-## Installation Flow
-
-1. **System Tools** (`system-tools.yml`)
-   - Install base packages via apt
-   - Install Homebrew for Linux
-
-2. **Cloudflare Tunnel** (`cloudflared.yml`)
-   - Install cloudflared
-   - Configure tunnel (if token provided)
-
-3. **User Creation** (`user.yml`)
-   - Create `openclaw` system user
-   - Configure scoped sudo (openclaw + cloudflared services)
-   - Set up XDG_RUNTIME_DIR and DBus session
-   - Add SSH authorized keys
-
-4. **Docker Installation** (`docker.yml`)
-   - Install Docker CE + Compose V2
-   - Add user to docker group
-
-5. **Firewall Setup** (`firewall.yml`)
-   - Install and configure fail2ban (SSH protection)
-   - Install and configure unattended-upgrades
-   - Install UFW, allow SSH (22/tcp) only
-   - Configure DOCKER-USER chain for container isolation
-   - Configure Docker daemon
-
-6. **Node.js Installation** (`nodejs.yml`)
-   - Add NodeSource repository
-   - Install Node.js 22.x
-   - Install pnpm globally
-
-7. **OpenClaw Setup** (`openclaw.yml`)
-   - Create directory structure
-   - Configure pnpm paths
-   - Install via pnpm (release) or git clone + build (development)
-   - Configure .bashrc
-
-## Key Design Decisions
-
-### Why UFW + DOCKER-USER?
-
-Docker manipulates iptables directly, bypassing UFW. The DOCKER-USER chain is evaluated before Docker's FORWARD chain, allowing us to block traffic before Docker sees it.
-
-### Why Localhost Binding?
-
-Defense in depth. Even if DOCKER-USER fails, localhost binding prevents external access.
-
-### Why Cloudflare Tunnel?
-
-- Zero open ports for services (outbound-only connections)
-- Built-in DDoS protection via Cloudflare's network
-- Zero Trust access integration
-- Free for personal use
-
-### Why Systemd Service?
-
-- Auto-start on boot
-- Clean lifecycle management
-- Integration with system logs
-- Dependency management
-
-## Ansible Task Order
-
-```
-main.yml
-├── system-tools.yml  (base packages + Homebrew)
-├── cloudflared.yml   (Cloudflare Tunnel)
-├── user.yml          (create openclaw user + sudo + SSH keys)
-├── docker.yml        (install Docker CE)
-├── firewall.yml      (fail2ban + unattended-upgrades + UFW + DOCKER-USER)
-├── nodejs.yml        (Node.js + pnpm)
-└── openclaw.yml      (directory setup + install)
-```
-
-Order matters: Docker must be installed before firewall configuration because:
-1. `/etc/docker` directory must exist for `daemon.json`
-2. Docker service must exist to be restarted after config changes
+| Path | Content |
+|---|---|
+| `/etc/openclaw/vars.yml` | your settings |
+| `/etc/openclaw/` | tunnel token, and what was last applied |
+| `/home/openclaw/.openclaw/` | OpenClaw configuration and state |
+| `/home/openclaw/backups/` | backups |
+| `/etc/ssh/sshd_config.d/00-openclaw.conf` | SSH hardening |
+| `/etc/sysctl.d/99-openclaw.conf` | kernel parameters |
+| `/usr/local/sbin/openclaw-healthcheck` | health check |

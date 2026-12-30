@@ -1,140 +1,38 @@
 ---
-- name: Install OpenClaw with Docker and UFW firewall (Linux Only)
+- name: Install and harden OpenClaw
   hosts: localhost
   connection: local
   become: true
+  gather_facts: true
 
   vars:
     ansible_python_interpreter: /usr/bin/python3
-
-  environment:
-    TERM: xterm-256color
-    COLORTERM: truecolor
+    openclaw_vars_file: /etc/openclaw/vars.yml
 
   pre_tasks:
-    - name: Enable color terminal
-      ansible.builtin.set_fact:
-        ansible_env: "{{ ansible_env | combine({'TERM': 'xterm-256color', 'COLORTERM': 'truecolor'}) }}"
-
-    - name: Verify OS is Debian/Ubuntu
-      ansible.builtin.fail:
-        msg: "This playbook only supports Debian/Ubuntu Linux (detected: {{ ansible_distribution }})"
-      when: ansible_os_family != 'Debian'
-
-    - name: Display detected OS
-      ansible.builtin.debug:
-        msg: "Detected: {{ ansible_distribution }} {{ ansible_distribution_version }}"
-
-    - name: Update apt cache and upgrade packages
-      ansible.builtin.apt:
-        update_cache: true
-        upgrade: dist
-        cache_valid_time: 3600
-      register: apt_upgrade_result
-
-    - name: Display upgrade results
-      ansible.builtin.debug:
-        msg: "✅ System packages updated and upgraded"
-
-    - name: Install ACL for privilege escalation
-      ansible.builtin.package:
-        name: acl
-        state: present
-
-    - name: Install Ansible collections
-      ansible.builtin.command: ansible-galaxy collection install -r requirements.yml
-      args:
-        chdir: "{{ playbook_dir }}"
-      delegate_to: localhost
-      become: false
-      run_once: true
-      changed_when: false
-
-    - name: Check if Homebrew is installed
+    # Persisted settings keep re-runs consistent: a plain re-run must never
+    # silently switch remote access off. `-e` still overrides them.
+    - name: Check for saved settings
       ansible.builtin.stat:
-        path: /home/linuxbrew/.linuxbrew/bin/brew
-      register: homebrew_check
+        path: "{{ openclaw_vars_file }}"
+      register: openclaw_saved_vars
+      tags: always
 
-    - name: Install Homebrew
-      ansible.builtin.shell: |
-        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-      args:
-        creates: /home/linuxbrew/.linuxbrew/bin/brew
-      when: not homebrew_check.stat.exists
-      become: false
+    # Not include_vars: that reads on the controller without privilege
+    # escalation, and the file is root-only.
+    - name: Read saved settings
+      ansible.builtin.slurp:
+        src: "{{ openclaw_vars_file }}"
+      register: openclaw_saved_content
+      when: openclaw_saved_vars.stat.exists
+      no_log: true
+      tags: always
 
-    - name: Add Homebrew to PATH for current session
-      ansible.builtin.set_fact:
-        ansible_env: >-
-          {{ ansible_env | combine({
-            'PATH': '/home/linuxbrew/.linuxbrew/bin:'
-            + (ansible_env.PATH | default(lookup('env', 'PATH')))
-          }) }}
+    - name: Load saved settings
+      ansible.builtin.set_fact: "{{ openclaw_saved_content.content | b64decode | from_yaml }}"
+      when: openclaw_saved_vars.stat.exists
+      no_log: true
+      tags: always
 
   roles:
-    - openclaw
-
-  post_tasks:
-    - name: Copy ASCII art script
-      ansible.builtin.copy:
-        src: roles/openclaw/files/show-lobster.sh
-        dest: /tmp/show-lobster.sh
-        mode: '0755'
-
-    - name: Display ASCII art
-      ansible.builtin.command: /tmp/show-lobster.sh
-      changed_when: false
-
-    - name: Create welcome message
-      ansible.builtin.copy:
-        dest: /home/openclaw/.openclaw-welcome
-        owner: openclaw
-        group: openclaw
-        mode: '0644'
-        content: |
-          echo ""
-          echo "╔════════════════════════════════════════════════════════╗"
-          echo "║        📋 OpenClaw Setup - Next Steps                 ║"
-          echo "╚════════════════════════════════════════════════════════╝"
-          echo ""
-          echo "You are: $(whoami)@$(hostname)"
-          echo "Environment configured:"
-          echo "  ✓ XDG_RUNTIME_DIR: ${XDG_RUNTIME_DIR:-not set}"
-          echo "  ✓ DBUS: ${DBUS_SESSION_BUS_ADDRESS:-not set}"
-          echo "  ✓ Homebrew: $(which brew 2>/dev/null || echo 'not found')"
-          echo "  ✓ OpenClaw: $(openclaw --version 2>/dev/null || echo 'not found')"
-          echo "  ✓ Cloudflared: $(cloudflared --version 2>/dev/null || echo 'not found')"
-          echo ""
-          echo "────────────────────────────────────────────────────────"
-          echo "🚀 Quick Start:"
-          echo "────────────────────────────────────────────────────────"
-          echo ""
-          echo "    openclaw onboard --install-daemon"
-          echo ""
-          echo "────────────────────────────────────────────────────────"
-          echo "🌐 Cloudflare Tunnel Setup:"
-          echo "────────────────────────────────────────────────────────"
-          echo ""
-          echo "If not configured during install:"
-          echo ""
-          echo "1. Login:  sudo cloudflared tunnel login"
-          echo "2. Create: sudo cloudflared tunnel create openclaw"
-          echo "3. Route:  sudo cloudflared tunnel route dns openclaw openclaw.yourdomain.com"
-          echo "4. Config: sudo nano /etc/cloudflared/config.yml"
-          echo "5. Start:  sudo cloudflared service install"
-          echo "           sudo systemctl enable --now cloudflared"
-          echo ""
-          echo "Status: sudo systemctl status cloudflared"
-          echo ""
-          rm -f ~/.openclaw-welcome
-
-    - name: Add welcome message to .bashrc
-      ansible.builtin.lineinfile:
-        path: /home/openclaw/.bashrc
-        line: '[ -f ~/.openclaw-welcome ] && source ~/.openclaw-welcome'
-        state: present
-        insertafter: EOF
-
-    - name: Notify that playbook is complete
-      ansible.builtin.debug:
-        msg: "✅ OpenClaw installation complete!"
+    - role: openclaw

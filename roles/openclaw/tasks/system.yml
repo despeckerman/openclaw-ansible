@@ -1,0 +1,98 @@
+---
+- name: Update package lists and upgrade
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    upgrade: "{{ 'dist' if openclaw_upgrade_packages | bool else 'no' }}"
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ openclaw_base_packages + openclaw_extra_packages }}"
+  vars:
+    openclaw_base_packages:
+      - acl                 # lets Ansible become an unprivileged user
+      - ca-certificates
+      - curl
+      - dbus-user-session   # systemd --user for the gateway service
+      - git
+      - jq
+      - libpam-systemd
+      - python3-debian      # deb822_repository
+      - sudo
+      - unattended-upgrades
+
+- name: Gather service state
+  ansible.builtin.service_facts:
+
+- name: Enable time synchronisation
+  ansible.builtin.systemd_service:
+    name: systemd-timesyncd
+    enabled: true
+    state: started
+  when:
+    - not openclaw_in_container
+    - "'systemd-timesyncd.service' in ansible_facts['services']"
+    - ansible_facts['services']['systemd-timesyncd.service']['status'] not in ['not-found', 'masked']
+
+- name: Set kernel parameters
+  ansible.builtin.copy:
+    src: 99-openclaw.conf
+    dest: /etc/sysctl.d/99-openclaw.conf
+    mode: "0644"
+  notify: Apply sysctl
+
+- name: Create the journald drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Keep a persistent, bounded journal
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/openclaw.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=500M
+      MaxRetentionSec=1month
+  notify: Restart journald
+
+- name: Enable periodic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+- name: Select what is updated automatically
+  ansible.builtin.template:
+    src: 50unattended-upgrades.j2
+    dest: /etc/apt/apt.conf.d/50unattended-upgrades
+    mode: "0644"
+
+- name: Add swap on small hosts
+  when:
+    - openclaw_swap_size_mb | int > 0
+    - ansible_facts['swaptotal_mb'] == 0
+    - ansible_facts['memtotal_mb'] < 4096
+    - not openclaw_in_container
+  block:
+    - name: Allocate the swap file
+      ansible.builtin.shell:
+        cmd: >-
+          umask 077 && dd if=/dev/zero of=/swapfile bs=1M count={{ openclaw_swap_size_mb | int }}
+          && mkswap /swapfile
+        creates: /swapfile
+
+    - name: Mount swap at boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: /swapfile none swap sw 0 0
+        regexp: '^/swapfile\s'
+
+    - name: Activate swap
+      ansible.builtin.command: swapon /swapfile
+      changed_when: true

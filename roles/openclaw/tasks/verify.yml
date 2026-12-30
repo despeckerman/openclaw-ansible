@@ -1,0 +1,20 @@
+---
+- name: Install the health check
+  ansible.builtin.template:
+    src: openclaw-healthcheck.sh.j2
+    dest: /usr/local/sbin/openclaw-healthcheck
+    mode: "0755"
+
+- name: Remove the health check from earlier versions
+  ansible.builtin.file:
+    path: /usr/local/bin/openclaw-healthcheck
+    state: absent
+
+- name: Run the health check
+  ansible.builtin.command: /usr/local/sbin/openclaw-healthcheck
+  register: openclaw_health
+  changed_when: false
+
+- name: Show the result
+  ansible.builtin.debug:
+    msg: "{{ openclaw_health.stdout_lines + [''] + lookup('ansible.builtin.template', 'next-steps.j2').splitlines() }}"

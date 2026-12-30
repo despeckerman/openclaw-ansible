@@ -1,127 +1,144 @@
 ---
-- name: Create openclaw system user
+# A regular (not system) account: useradd then assigns the subordinate UIDs
+# that rootless Podman needs. It gets no sudo rights - the gateway is a user
+# service, and OpenClaw updates itself inside the home directory.
+- name: Create the service user
   ansible.builtin.user:
-    name: openclaw
-    comment: "OpenClaw Service User"
-    system: true
+    name: "{{ openclaw_user }}"
+    comment: OpenClaw
+    home: "{{ openclaw_home }}"
     shell: /bin/bash
-    create_home: true
-    home: /home/openclaw
-    state: present
+    password_lock: true
 
-- name: Add openclaw user to sudoers with scoped NOPASSWD
-  ansible.builtin.copy:
-    dest: /etc/sudoers.d/openclaw
-    mode: '0440'
-    owner: root
-    group: root
-    content: |
-      # OpenClaw sudo permissions (scoped for security)
-
-      # Service control - openclaw service only
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl start openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl status openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl enable openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl disable openclaw
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl daemon-reload
-
-      # Cloudflare Tunnel management
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/cloudflared service install *
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/cloudflared service uninstall
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl start cloudflared
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop cloudflared
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart cloudflared
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl status cloudflared
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl enable cloudflared
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/systemctl disable cloudflared
-
-      # Journal access - openclaw and cloudflared logs only
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/journalctl -u openclaw *
-      openclaw ALL=(ALL) NOPASSWD: /usr/bin/journalctl -u cloudflared *
-    validate: /usr/sbin/visudo -cf %s
-
-- name: Set openclaw user as primary user for installation
-  ansible.builtin.set_fact:
-    openclaw_user: openclaw
-    openclaw_home: /home/openclaw
-
-# Fix DBus issues for systemd user services
-- name: Get openclaw user ID
-  ansible.builtin.command: id -u openclaw
-  register: openclaw_uid
-  changed_when: false
-
-- name: Display openclaw user ID
-  ansible.builtin.debug:
-    msg: "OpenClaw user ID: {{ openclaw_uid.stdout }}"
-
-- name: Enable lingering for openclaw user (allows systemd user services without login)
-  ansible.builtin.command: loginctl enable-linger openclaw
-  changed_when: false
-
-- name: Create runtime directory for openclaw user
+- name: Remove sudo rights granted by earlier versions
   ansible.builtin.file:
-    path: "/run/user/{{ openclaw_uid.stdout }}"
-    state: directory
-    owner: openclaw
-    group: openclaw
-    mode: '0700'
+    path: /etc/sudoers.d/openclaw
+    state: absent
 
-- name: Store openclaw UID as fact for later use
-  ansible.builtin.set_fact:
-    openclaw_uid_value: "{{ openclaw_uid.stdout }}"
+- name: Look up the service user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ openclaw_user }}"
 
-# SSH key configuration
-- name: Create .ssh directory for openclaw user
+- name: Create private directories
   ansible.builtin.file:
-    path: "{{ openclaw_home }}/.ssh"
+    path: "{{ item }}"
     state: directory
-    owner: openclaw
-    group: openclaw
-    mode: '0700'
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
+    mode: "0700"
+  loop:
+    - "{{ openclaw_home }}"
+    - "{{ openclaw_home }}/.config"
+    - "{{ openclaw_home }}/.local"
+    - "{{ openclaw_home }}/.local/bin"
+    - "{{ openclaw_home }}/.local/share"
+    - "{{ openclaw_state_dir }}"
 
-- name: Add SSH authorized keys for openclaw user
+- name: Authorise SSH keys
   ansible.posix.authorized_key:
-    user: openclaw
-    state: present
+    user: "{{ openclaw_user }}"
     key: "{{ item }}"
   loop: "{{ openclaw_ssh_keys }}"
-  when: openclaw_ssh_keys | length > 0
 
-- name: Display SSH key configuration status
-  ansible.builtin.debug:
-    msg: "{{ openclaw_ssh_keys | length }} SSH key(s) configured for openclaw user"
-  when: openclaw_ssh_keys | length > 0
-
-- name: Display SSH key warning if none configured
-  ansible.builtin.debug:
-    msg: "No SSH keys configured. Set 'openclaw_ssh_keys' variable to allow SSH access."
-  when: openclaw_ssh_keys | length == 0
-
-- name: Set XDG_RUNTIME_DIR in .bashrc for openclaw user
-  ansible.builtin.lineinfile:
-    path: /home/openclaw/.bashrc
-    line: 'export XDG_RUNTIME_DIR=/run/user/$(id -u)'
-    state: present
-    create: true
-    owner: openclaw
-    group: openclaw
-    mode: '0644'
-
-- name: Set DBUS_SESSION_BUS_ADDRESS in .bashrc for openclaw user
+# Earlier versions put these in .bashrc and .zshrc, where they shadow the paths below.
+- name: Remove shell settings from earlier versions
   ansible.builtin.blockinfile:
-    path: /home/openclaw/.bashrc
-    marker: "# {mark} ANSIBLE MANAGED BLOCK - DBus config"
-    block: |
-      # DBus session bus configuration
-      if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
-        if [ -f "${XDG_RUNTIME_DIR}/bus" ]; then
-          export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
-        fi
-      fi
+    path: "{{ openclaw_home }}/{{ item.0 }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - {{ item.1 }}"
+    state: absent
+  loop: >-
+    {{ ['.bashrc', '.zshrc']
+       | product(['OpenClaw config', 'OpenClaw pnpm', 'OpenClaw development', 'DBus config']) | list }}
+  register: openclaw_old_blocks
+  failed_when: openclaw_old_blocks is failed and 'does not exist' not in openclaw_old_blocks.msg
+
+- name: Remove pnpm paths from earlier versions
+  ansible.builtin.lineinfile:
+    path: "{{ openclaw_home }}/.config/pnpm/rc"
+    regexp: '^global-(bin-)?dir='
+    state: absent
+
+- name: Set up the login environment
+  ansible.builtin.blockinfile:
+    path: "{{ openclaw_home }}/.profile"
     create: true
-    owner: openclaw
-    group: openclaw
-    mode: '0644'
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - OpenClaw"
+    block: |
+      export PNPM_HOME="{{ openclaw_pnpm_home }}"
+      export PATH="$PNPM_HOME/bin:$HOME/.local/bin:$PATH"
+      # `sudo -iu` opens no systemd session, so point at the lingering one
+      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+      export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+      {% if openclaw_install_homebrew | bool %}
+      export PATH="$PATH:/home/linuxbrew/.linuxbrew/bin"
+      {% endif %}
+
+- name: Create the user manager drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/user@{{ openclaw_uid }}.service.d"
+    state: directory
+    mode: "0755"
+
+# Lets OpenClaw cap agent commands separately from the gateway, and gives the
+# gateway time to drain on shutdown (Ubuntu allows as little as 5 seconds).
+- name: Delegate resource control to the user manager
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/user@{{ openclaw_uid }}.service.d/50-openclaw.conf"
+    mode: "0644"
+    content: |
+      [Service]
+      Delegate=pids memory cpu io
+      TimeoutStopSec=90
+  register: openclaw_user_manager
+
+- name: Keep user services running without a login
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ openclaw_user }}"
+    creates: "/var/lib/systemd/linger/{{ openclaw_user }}"
+
+- name: Start the user manager
+  ansible.builtin.systemd_service:
+    name: "user@{{ openclaw_uid }}.service"
+    state: "{{ 'restarted' if openclaw_user_manager is changed else 'started' }}"
+    daemon_reload: true
+
+- name: Install Homebrew
+  when: openclaw_install_homebrew | bool
+  block:
+    - name: Install Homebrew build tools
+      ansible.builtin.apt:
+        name: [build-essential, file, procps]
+
+    - name: Create the Homebrew prefix
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ openclaw_user }}"
+        group: "{{ openclaw_user }}"
+        mode: "0755"
+      loop:
+        - /home/linuxbrew
+        - /home/linuxbrew/.linuxbrew
+        - /home/linuxbrew/.linuxbrew/bin
+
+    # Homebrew updates itself, so only the first clone is ours.
+    - name: Clone Homebrew
+      ansible.builtin.git:
+        repo: https://github.com/Homebrew/brew
+        dest: /home/linuxbrew/.linuxbrew/Homebrew
+        version: main
+        update: false
+      become: true
+      become_user: "{{ openclaw_user }}"
+
+    - name: Link brew
+      ansible.builtin.file:
+        src: ../Homebrew/bin/brew
+        dest: /home/linuxbrew/.linuxbrew/bin/brew
+        state: link
+        owner: "{{ openclaw_user }}"
+        group: "{{ openclaw_user }}"

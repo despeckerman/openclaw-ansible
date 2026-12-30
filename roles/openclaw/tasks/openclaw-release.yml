@@ -1,28 +1,69 @@
 ---
-# Release mode installation - Install via pnpm from npm registry
-
-- name: Install OpenClaw globally as openclaw user (using pnpm)
-  ansible.builtin.shell:
-    cmd: pnpm install -g openclaw@latest
-    executable: /bin/bash
-  become: true
-  become_user: "{{ openclaw_user }}"
-  environment:
-    PNPM_HOME: "{{ openclaw_home }}/.local/share/pnpm"
-    PATH: "{{ openclaw_home }}/.local/bin:/home/linuxbrew/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-    HOME: "{{ openclaw_home }}"
-  register: openclaw_install
-  changed_when: "'Already up to date' not in openclaw_install.stdout"
-
-- name: Verify openclaw installation
-  ansible.builtin.shell:
-    cmd: "{{ openclaw_home }}/.local/bin/openclaw --version"
-    executable: /bin/bash
-  become: true
-  become_user: "{{ openclaw_user }}"
-  register: openclaw_version
+- name: Resolve the requested version
+  ansible.builtin.command: "npm view openclaw@{{ openclaw_version }} version"
+  register: openclaw_target
   changed_when: false
 
-- name: Display installed OpenClaw version (release)
-  ansible.builtin.debug:
-    msg: "OpenClaw installed from npm: {{ openclaw_version.stdout }}"
+- name: Read the installed version
+  ansible.builtin.command: "{{ openclaw_bin }} --version"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  register: openclaw_installed
+  changed_when: false
+  failed_when: false
+
+# A dist-tag never downgrades (e.g. a beta you installed by hand); an exact
+# version is always honoured.
+- name: Decide whether to install
+  ansible.builtin.set_fact:
+    openclaw_needs_install: >-
+      {{ openclaw_current == ''
+         or (openclaw_version is match('[0-9]') and openclaw_current != openclaw_wanted)
+         or openclaw_wanted is version(openclaw_current, '>') }}
+    openclaw_is_upgrade: "{{ openclaw_current != '' }}"
+  vars:
+    openclaw_wanted: "{{ openclaw_target.stdout | trim }}"
+    openclaw_current: >-
+      {{ openclaw_installed.stdout | default('')
+         | regex_search('[0-9]{4}\.[0-9]+\.[0-9]+[^ ]*') | default('', true) }}
+
+- name: Prepare the upgrade
+  when: openclaw_needs_install and openclaw_is_upgrade
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  block:
+    - name: Stop the gateway
+      ansible.builtin.command: "{{ openclaw_bin }} gateway stop --force"
+      changed_when: true
+
+    - name: Back up before upgrading
+      ansible.builtin.include_tasks: pre-upgrade-backup.yml
+
+# pnpm holds releases back for a day by default, which would silently install
+# the previous OpenClaw. Dependencies keep that protection.
+- name: Install OpenClaw
+  ansible.builtin.command: >-
+    pnpm add -g --allow-build=openclaw --config.minimum-release-age-exclude=openclaw
+    openclaw@{{ openclaw_target.stdout | trim }}
+  args:
+    chdir: "{{ openclaw_home }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  changed_when: true
+  when: openclaw_needs_install
+
+- name: Migrate state after the upgrade
+  ansible.builtin.command: "{{ openclaw_bin }} doctor --fix --non-interactive"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  changed_when: true
+  when: openclaw_needs_install and openclaw_is_upgrade
+
+- name: Remove the launcher from earlier versions
+  ansible.builtin.file:
+    path: "{{ openclaw_home }}/.local/bin/openclaw"
+    state: absent

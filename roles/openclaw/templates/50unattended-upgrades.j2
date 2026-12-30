@@ -1,0 +1,18 @@
+// Managed by Ansible
+Unattended-Upgrade::Origins-Pattern {
+{% if ansible_facts['distribution'] == 'Debian' %}
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+{% else %}
+    "origin=Ubuntu,archive=${distro_codename}-security";
+    "origin=UbuntuESMApps,archive=${distro_codename}-apps-security";
+    "origin=UbuntuESM,archive=${distro_codename}-infra-security";
+{% endif %}
+    // The internet-facing daemons ship fixes only through their own repos
+    "origin=Tailscale";
+    "origin=cloudflared";
+};
+Unattended-Upgrade::AutoFixInterruptedDpkg "true";
+Unattended-Upgrade::MinimalSteps "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Unattended-Upgrade::Automatic-Reboot "{{ openclaw_auto_reboot | bool | string | lower }}";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";

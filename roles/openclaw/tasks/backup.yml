@@ -1,0 +1,25 @@
+---
+- name: Install the backup units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - openclaw-backup.service
+    - openclaw-backup.timer
+  notify: Reload systemd
+
+- name: Create the backup directory
+  ansible.builtin.file:
+    path: "{{ openclaw_backup_dir }}"
+    state: directory
+    owner: "{{ openclaw_user }}"
+    group: "{{ openclaw_user }}"
+    mode: "0700"
+
+- name: Schedule daily backups
+  ansible.builtin.systemd_service:
+    name: openclaw-backup.timer
+    enabled: "{{ openclaw_backup_enabled | bool }}"
+    state: "{{ 'started' if openclaw_backup_enabled | bool else 'stopped' }}"
+    daemon_reload: true
