@@ -2,6 +2,7 @@
 # Installs this checkout in a disposable systemd container, runs it again to
 # prove idempotence, and checks the result.
 #   tests/e2e.sh debian:13 [-e openclaw_sandbox_backend=docker ...]
+# shellcheck disable=SC2016  # expressions are meant for the shell in the container
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,4 +37,8 @@ echo "== Checks"
 in_container /usr/local/sbin/openclaw-healthcheck
 in_container bash -c '[ "$(stat -c %a /etc/openclaw)" = 700 ]'
 in_container systemctl start openclaw-backup.service
+# Same restrictions the gateway puts on a sandbox
+backend=podman; [[ "$*" != *backend=docker* ]] || backend=docker
+in_container sudo -iu openclaw "$backend" run --rm --network none --read-only --cap-drop ALL \
+    --user 1000:1000 openclaw-sandbox:trixie-slim id
 echo "PASS $image"
