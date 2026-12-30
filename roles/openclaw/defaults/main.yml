@@ -1,34 +1,63 @@
 ---
-# OpenClaw default variables (Linux only)
+# --- Remote access -----------------------------------------------------------
+# none       - loopback only, reach it with `ssh -L 18789:127.0.0.1:18789`
+# tailscale  - private to your tailnet (Tailscale Serve, HTTPS)
+# cloudflare - public hostname behind Cloudflare Tunnel + Access (SSO)
+openclaw_remote_access: none
 
-# Cloudflare Tunnel settings
-cloudflared_tunnel_token: ""       # Tunnel token for automated setup
-cloudflared_tunnel_id: ""          # Tunnel ID (if configuring manually)
-cloudflared_domain: ""             # Your domain (e.g., example.com)
-cloudflared_enable_ssh: false      # Enable SSH access via tunnel
-cloudflared_enable_metrics: false  # Enable metrics endpoint
+# Tailscale. Without a key the package is installed and you run
+# `sudo tailscale up`, then re-run the playbook.
+tailscale_auth_key: ""
+tailscale_hostname: "{{ ansible_facts['hostname'] }}"
+# true lets anyone on the tailnet open the Control UI without the gateway token.
+tailscale_identity_auth: false
 
-# Node.js version
-nodejs_version: "22.x"
+# Cloudflare. All five are required for `cloudflare`: Access is what
+# authenticates users, so the tunnel is never published without it.
+cloudflared_tunnel_token: ""
+cloudflare_hostname: ""              # openclaw.example.com
+cloudflare_access_team_domain: ""    # example.cloudflareaccess.com
+cloudflare_access_aud: ""            # Application Audience (AUD) tag
+cloudflare_access_allowed_emails: []
 
-# OpenClaw settings
-openclaw_port: 3000
+# --- OpenClaw ----------------------------------------------------------------
+openclaw_version: latest             # npm dist-tag or exact version
+openclaw_install_mode: release       # release | development
+openclaw_port: 18789
+openclaw_auto_update: false          # let the gateway update itself
+# Merged over the generated openclaw.json baseline (see tasks/gateway.yml).
+openclaw_config_overrides: {}
 
-# OpenClaw config directory
-openclaw_config_dir: "{{ openclaw_home }}/.openclaw"
-
-# User settings (will be created as system user)
 openclaw_user: openclaw
-openclaw_home: /home/openclaw
-
-# Installation mode: 'release' or 'development'
-openclaw_install_mode: "release"
-
-# Development mode settings (only used when openclaw_install_mode: development)
-openclaw_repo_url: "https://github.com/openclaw/openclaw.git"
-openclaw_repo_branch: "main"
-openclaw_code_dir: "{{ openclaw_home }}/code"
-openclaw_repo_dir: "{{ openclaw_code_dir }}/openclaw"
-
-# SSH keys for openclaw user
+openclaw_home: "/home/{{ openclaw_user }}"
 openclaw_ssh_keys: []
+
+nodejs_version: "26.x"
+
+# podman - rootless, no root-equivalent group membership (recommended)
+# docker - needed for the sandboxed browser; docker group == root
+# none   - tools run directly on the host as the openclaw user
+openclaw_sandbox_backend: podman
+openclaw_sandbox_mode: non-main      # non-main | all
+openclaw_sandbox_build_image: true
+
+openclaw_repo_url: https://github.com/openclaw/openclaw.git
+openclaw_repo_branch: main
+openclaw_repo_dir: "{{ openclaw_home }}/code/openclaw"
+
+openclaw_backup_enabled: true
+openclaw_backup_keep: 7
+openclaw_backup_dir: "{{ openclaw_home }}/backups"
+
+# --- Host --------------------------------------------------------------------
+openclaw_upgrade_packages: true
+openclaw_extra_packages: []
+openclaw_install_homebrew: false     # some OpenClaw skills install via brew
+openclaw_swap_size_mb: 2048          # only if the host has <4 GB RAM and no swap; 0 disables
+openclaw_auto_reboot: false          # reboot at 04:00 when a security update needs it
+
+# auto - disable passwords only if the installing user already has an SSH key
+openclaw_ssh_password_auth: auto     # auto | true | false
+openclaw_ssh_allowed_cidrs: []       # empty = anywhere
+# false closes public SSH. Only honoured once Tailscale is connected.
+openclaw_ssh_public: true

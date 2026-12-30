@@ -1,0 +1,104 @@
+---
+- name: Add the Tailscale repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    uris: "{{ openclaw_tailscale_url }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: "{{ openclaw_tailscale_url }}/{{ ansible_facts['distribution_release'] }}.noarmor.gpg"
+  vars:
+    openclaw_tailscale_url: "https://pkgs.tailscale.com/stable/{{ ansible_facts['distribution'] | lower }}"
+  register: openclaw_tailscale_repo
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    update_cache: "{{ openclaw_tailscale_repo is changed }}"
+
+- name: Start tailscaled
+  ansible.builtin.systemd_service:
+    name: tailscaled
+    enabled: true
+    state: started
+
+- name: Read the Tailscale state
+  ansible.builtin.command: tailscale status --json --peers=false
+  register: openclaw_tailscale_status
+  changed_when: false
+  failed_when: false
+
+- name: Join the tailnet
+  when:
+    - tailscale_auth_key | length > 0
+    - (openclaw_tailscale_status.stdout | default('{}', true) | from_json).BackendState | default('') != 'Running'
+  block:
+    # A file keeps the key out of the process list.
+    - name: Write the auth key
+      ansible.builtin.copy:
+        content: "{{ tailscale_auth_key }}"
+        dest: /run/openclaw-tailscale-key
+        mode: "0600"
+      no_log: true
+      changed_when: false
+
+    - name: Connect
+      ansible.builtin.command: >-
+        tailscale up --auth-key=file:/run/openclaw-tailscale-key
+        --hostname={{ tailscale_hostname }} --timeout=60s
+      changed_when: true
+  always:
+    - name: Delete the auth key file
+      ansible.builtin.file:
+        path: /run/openclaw-tailscale-key
+        state: absent
+      changed_when: false
+
+- name: Read the final Tailscale state
+  ansible.builtin.command: tailscale status --json --peers=false
+  register: openclaw_tailscale_status
+  changed_when: false
+  failed_when: false
+
+- name: Record whether Tailscale is connected
+  ansible.builtin.set_fact:
+    openclaw_tailscale_up: >-
+      {{ (openclaw_tailscale_status.stdout | default('{}', true) | from_json).BackendState | default('') == 'Running' }}
+
+# Without certificates `tailscale serve` fails and the gateway never starts.
+- name: Check that the tailnet issues HTTPS certificates
+  ansible.builtin.assert:
+    that: (openclaw_tailscale_status.stdout | from_json).CertDomains | default([], true) | length > 0
+    fail_msg: >-
+      Enable MagicDNS and HTTPS Certificates at https://login.tailscale.com/admin/dns,
+      then run the playbook again.
+    quiet: true
+  when: openclaw_tailscale_up
+
+# `tailscale serve` is a privileged operation; this lets the gateway run it
+# without sudo.
+- name: Let the gateway manage Tailscale Serve
+  ansible.builtin.command: "tailscale set --operator={{ openclaw_user }}"
+  changed_when: false
+  when: openclaw_tailscale_up
+
+- name: Close public SSH
+  when: openclaw_tailscale_up and not openclaw_ssh_public | bool
+  block:
+    - name: Allow SSH over Tailscale
+      community.general.ufw:
+        rule: allow
+        direction: in
+        interface: tailscale0
+        port: "{{ item }}"
+        proto: tcp
+        comment: SSH over Tailscale
+      loop: "{{ openclaw_ssh_ports }}"
+
+    - name: Remove the public SSH rules
+      community.general.ufw:
+        rule: allow
+        port: "{{ item.0 }}"
+        proto: tcp
+        from_ip: "{{ item.1 }}"
+        delete: true
+      loop: "{{ openclaw_ssh_ports | product(['any'] + openclaw_ssh_allowed_cidrs) | list }}"

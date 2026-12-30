@@ -1,17 +1,39 @@
 ---
-- name: Restart docker
-  ansible.builtin.systemd:
-    name: docker
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Apply sysctl
+  ansible.builtin.command: /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/99-openclaw.conf
+  changed_when: true
+
+- name: Restart journald
+  ansible.builtin.systemd_service:
+    name: systemd-journald
     state: restarted
 
+- name: Reload ssh
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+  when: ansible_facts['services']['ssh.service']['state'] | default('') == 'running'
+
 - name: Restart fail2ban
-  ansible.builtin.systemd:
+  ansible.builtin.systemd_service:
     name: fail2ban
     state: restarted
 
-- name: Enable and start cloudflared
-  ansible.builtin.systemd:
-    name: cloudflared
-    enabled: true
-    state: started
-    daemon_reload: true
+- name: Restart docker
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+
+# Group changes reach user services only through a new user manager.
+- name: Restart user manager
+  ansible.builtin.systemd_service:
+    name: "user@{{ openclaw_uid }}.service"
+    state: restarted
+
+- name: Reload UFW
+  community.general.ufw:
+    state: reloaded

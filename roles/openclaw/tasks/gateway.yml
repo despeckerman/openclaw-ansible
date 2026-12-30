@@ -1,0 +1,157 @@
+---
+# Settings are applied only when these values change, so edits made with
+# `openclaw configure` or in the Control UI survive a re-run.
+- name: Build the gateway configuration
+  ansible.builtin.set_fact:
+    openclaw_config: >-
+      {{ lookup('ansible.builtin.template', 'openclaw-config.json.j2') | from_json
+         | combine(openclaw_config_overrides, recursive=True) }}
+
+- name: Create the settings directory
+  ansible.builtin.file:
+    path: /etc/openclaw
+    state: directory
+    mode: "0700"
+
+- name: Check for an existing configuration
+  ansible.builtin.stat:
+    path: "{{ openclaw_state_dir }}/openclaw.json"
+  register: openclaw_json
+
+- name: Read the applied configuration checksum
+  ansible.builtin.command: cat /etc/openclaw/config.sha256
+  register: openclaw_applied
+  changed_when: false
+  failed_when: false
+
+- name: Apply the gateway configuration
+  when: openclaw_applied.stdout != openclaw_config_sha or not openclaw_json.stat.exists
+  vars:
+    openclaw_config_sha: "{{ openclaw_config | to_json(sort_keys=true) | hash('sha256') }}"
+  block:
+    - name: Check for a gateway token
+      ansible.builtin.command: "{{ openclaw_bin }} config get gateway.auth.token"
+      become: true
+      become_user: "{{ openclaw_user }}"
+      environment: "{{ openclaw_env }}"
+      register: openclaw_token
+      changed_when: false
+      failed_when: false
+
+    # Changing auth under a running gateway locks the CLI out of it.
+    - name: Stop the gateway
+      ansible.builtin.command: "{{ openclaw_bin }} gateway stop --force"
+      become: true
+      become_user: "{{ openclaw_user }}"
+      environment: "{{ openclaw_env }}"
+      changed_when: true
+
+    # With Access in front, the gateway drops its token. Local CLI commands
+    # authenticate with this password instead.
+    - name: Set the local CLI password
+      ansible.builtin.lineinfile:
+        path: "{{ openclaw_state_dir }}/.env"
+        regexp: '^OPENCLAW_GATEWAY_PASSWORD='
+        line: "OPENCLAW_GATEWAY_PASSWORD={{ openclaw_new_secret }}"
+        create: true
+        owner: "{{ openclaw_user }}"
+        group: "{{ openclaw_user }}"
+        mode: "0600"
+      no_log: true
+      when: openclaw_remote_access == 'cloudflare'
+
+    - name: Remove the local CLI password
+      ansible.builtin.lineinfile:
+        path: "{{ openclaw_state_dir }}/.env"
+        regexp: '^OPENCLAW_GATEWAY_PASSWORD='
+        state: absent
+      when: openclaw_remote_access != 'cloudflare'
+
+    - name: Write the configuration
+      ansible.builtin.command:
+        cmd: "{{ openclaw_bin }} config patch --stdin"
+        stdin: "{{ openclaw_config | combine(openclaw_token_patch, recursive=True) | to_json }}"
+      vars:
+        openclaw_token_patch: >-
+          {{ {'gateway': {'auth': {'token': openclaw_new_secret}}}
+             if openclaw_remote_access != 'cloudflare' and openclaw_token.rc != 0 else {} }}
+      become: true
+      become_user: "{{ openclaw_user }}"
+      environment: "{{ openclaw_env }}"
+      no_log: true
+      register: openclaw_patch
+      failed_when: false
+      changed_when: true
+
+    # The message names invalid keys but never echoes values.
+    - name: Report a rejected configuration
+      ansible.builtin.fail:
+        msg: "OpenClaw rejected the configuration: {{ openclaw_patch.stderr | default('') }}"
+      when: openclaw_patch.rc != 0
+
+- name: Read the current version
+  ansible.builtin.command: "{{ openclaw_bin }} --version"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  register: openclaw_current_version
+  changed_when: false
+
+- name: Read the version the service was installed from
+  ansible.builtin.command: cat /etc/openclaw/service-version
+  register: openclaw_service_version
+  changed_when: false
+  failed_when: false
+
+# The unit contains the versioned install path, so it is rewritten on upgrades.
+- name: Install the gateway service
+  ansible.builtin.command: "{{ openclaw_bin }} gateway install --force --port {{ openclaw_port }}"
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+  changed_when: true
+  when: >-
+    openclaw_patch is changed or openclaw_needs_install
+    or openclaw_service_version.stdout != openclaw_current_version.stdout
+
+- name: Start the gateway
+  ansible.builtin.systemd_service:
+    name: openclaw-gateway
+    scope: user
+    enabled: true
+    state: started
+  become: true
+  become_user: "{{ openclaw_user }}"
+  environment: "{{ openclaw_env }}"
+
+- name: Wait for the gateway
+  block:
+    - name: Poll the readiness endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ openclaw_port }}/readyz"
+        use_proxy: false
+      register: openclaw_ready
+      until: openclaw_ready.status == 200
+      retries: 60
+      delay: 3
+  rescue:
+    - name: Read the gateway log
+      ansible.builtin.command: journalctl -n 30 -o cat --no-pager _SYSTEMD_USER_UNIT=openclaw-gateway.service
+      register: openclaw_gateway_log
+      changed_when: false
+
+    - name: Stop
+      ansible.builtin.fail:
+        msg: "{{ ['The gateway did not become ready. Its log:'] + openclaw_gateway_log.stdout_lines }}"
+
+# Recorded last: a failed run is retried in full next time.
+- name: Record what was applied
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "/etc/openclaw/{{ item.file }}"
+    mode: "0600"
+  loop:
+    - {file: config.sha256, content: "{{ openclaw_config | to_json(sort_keys=true) | hash('sha256') }}"}
+    - {file: service-version, content: "{{ openclaw_current_version.stdout }}"}
+  loop_control:
+    label: "{{ item.file }}"

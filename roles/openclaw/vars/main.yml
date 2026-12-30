@@ -1,0 +1,23 @@
+---
+openclaw_supported_releases: ["Debian 13", "Ubuntu 24.04", "Ubuntu 26.04"]
+# Containers share the host's clock and swap.
+openclaw_in_container: "{{ ansible_facts['virtualization_type'] in ['docker', 'podman', 'lxc', 'container'] }}"
+openclaw_state_dir: "{{ openclaw_home }}/.openclaw"
+openclaw_pnpm_home: "{{ openclaw_home }}/.local/share/pnpm"
+openclaw_bin: >-
+  {{ (openclaw_install_mode == 'release')
+     | ternary(openclaw_pnpm_home ~ '/bin/openclaw',
+               openclaw_home ~ '/.local/bin/openclaw') }}
+openclaw_ssh_ports: "{{ openclaw_sshd_ports.stdout_lines | default(['22'], true) }}"
+# A new value on every use; each use is stored once.
+openclaw_new_secret: >-
+  {{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}
+openclaw_uid: "{{ ansible_facts['getent_passwd'][openclaw_user][1] }}"
+
+# Environment for every command run as the openclaw user.
+openclaw_env:
+  HOME: "{{ openclaw_home }}"
+  PNPM_HOME: "{{ openclaw_pnpm_home }}"
+  PATH: "{{ openclaw_pnpm_home }}/bin:{{ openclaw_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+  XDG_RUNTIME_DIR: "/run/user/{{ openclaw_uid }}"
+  DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ openclaw_uid }}/bus"

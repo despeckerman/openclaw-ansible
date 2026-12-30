@@ -1,420 +1,70 @@
-# Configuration Guide
+---
+title: Configuration
+description: Settings, Tailscale, Cloudflare Tunnel, updates and backups
+---
 
-This guide explains all available configuration options for the OpenClaw Ansible installer.
+# Configuration
 
-## Configuration File
+Settings live in `/etc/openclaw/vars.yml` (root-only, as it can hold secrets). Every setting and its default is in [`defaults/main.yml`](../roles/openclaw/defaults/main.yml); [`vars/examples`](../vars/examples) has starting points. After an edit, run the installer or `./run-playbook.sh` again. `-e name=value` overrides the file for one run.
 
-All default variables are defined in:
-**[`roles/openclaw/defaults/main.yml`](../roles/openclaw/defaults/main.yml)**
-
-## How to Configure
-
-### Method 1: Command Line Variables
-
-Pass variables directly via `-e` flag:
-
-```bash
-ansible-playbook playbook.yml --ask-become-pass \
-  -e openclaw_install_mode=development \
-  -e "openclaw_ssh_keys=['ssh-ed25519 AAAAC3... user@host']"
-```
-
-### Method 2: Variables File
-
-Create a `vars.yml` file:
+The playbook writes only its own keys to `~openclaw/.openclaw/openclaw.json`, and only when these settings change, so edits made with `openclaw configure` or the Control UI survive. Use `openclaw_config_overrides` for anything else you want managed:
 
 ```yaml
-# vars.yml
-openclaw_install_mode: development
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx user@host"
-  - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB... admin@laptop"
-openclaw_repo_url: "https://github.com/YOUR_USERNAME/openclaw.git"
-openclaw_repo_branch: "main"
-cloudflared_tunnel_token: "eyJh..."
-nodejs_version: "22.x"
+openclaw_config_overrides:
+  agents:
+    defaults:
+      sandbox: {mode: all}
 ```
 
-Then use it:
+## Tailscale
 
-```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars.yml
-```
-
-### Method 3: Edit Defaults
-
-Directly edit `roles/openclaw/defaults/main.yml` before running the playbook.
-
-**Note**: This is not recommended for version control, use variables files instead.
-
-## Available Variables
-
-### User Configuration
-
-#### `openclaw_user`
-- **Type**: String
-- **Default**: `openclaw`
-- **Description**: System user name for running OpenClaw
-- **Example**:
-  ```bash
-  -e openclaw_user=myuser
-  ```
-
-#### `openclaw_home`
-- **Type**: String
-- **Default**: `/home/openclaw`
-- **Description**: Home directory for the openclaw user
-- **Example**:
-  ```bash
-  -e openclaw_home=/home/myuser
-  ```
-
-#### `openclaw_ssh_keys`
-- **Type**: List of strings
-- **Default**: `[]` (empty)
-- **Description**: SSH public keys for accessing the openclaw user account
-- **Example**:
-  ```yaml
-  openclaw_ssh_keys:
-    - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx user@host"
-    - "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAB... admin@laptop"
-  ```
-  ```bash
-  -e "openclaw_ssh_keys=['ssh-ed25519 AAAAC3... user@host']"
-  ```
-
-### Installation Mode
-
-#### `openclaw_install_mode`
-- **Type**: String (`release` or `development`)
-- **Default**: `release`
-- **Description**: Installation mode
-  - `release`: Install via npm (`pnpm install -g openclaw@latest`)
-  - `development`: Clone repo, build from source, symlink binary
-- **Example**:
-  ```bash
-  -e openclaw_install_mode=development
-  ```
-
-### Development Mode Settings
-
-These variables only apply when `openclaw_install_mode: development`
-
-#### `openclaw_repo_url`
-- **Type**: String (Git URL)
-- **Default**: `https://github.com/openclaw/openclaw.git`
-- **Description**: Git repository URL to clone
-- **Example**:
-  ```bash
-  -e openclaw_repo_url=https://github.com/YOUR_USERNAME/openclaw.git
-  ```
-
-#### `openclaw_repo_branch`
-- **Type**: String
-- **Default**: `main`
-- **Description**: Git branch to checkout
-- **Example**:
-  ```bash
-  -e openclaw_repo_branch=feature-branch
-  ```
-
-#### `openclaw_code_dir`
-- **Type**: String (Path)
-- **Default**: `{{ openclaw_home }}/code`
-- **Description**: Directory where code repositories are stored
-- **Example**:
-  ```bash
-  -e openclaw_code_dir=/home/openclaw/projects
-  ```
-
-#### `openclaw_repo_dir`
-- **Type**: String (Path)
-- **Default**: `{{ openclaw_code_dir }}/openclaw`
-- **Description**: Full path to openclaw repository
-- **Example**:
-  ```bash
-  -e openclaw_repo_dir=/home/openclaw/projects/openclaw
-  ```
-
-### OpenClaw Settings
-
-#### `openclaw_port`
-- **Type**: Integer
-- **Default**: `3000`
-- **Description**: Port for OpenClaw gateway (currently informational)
-- **Example**:
-  ```bash
-  -e openclaw_port=8080
-  ```
-
-#### `openclaw_config_dir`
-- **Type**: String (Path)
-- **Default**: `{{ openclaw_home }}/.openclaw`
-- **Description**: OpenClaw configuration directory
-- **Example**:
-  ```bash
-  -e openclaw_config_dir=/etc/openclaw
-  ```
-
-### Node.js Configuration
-
-#### `nodejs_version`
-- **Type**: String
-- **Default**: `22.x`
-- **Description**: Node.js major version to install
-- **Example**:
-  ```bash
-  -e nodejs_version=20.x
-  ```
-
-### Cloudflare Tunnel Configuration
-
-#### `cloudflared_tunnel_token`
-- **Type**: String
-- **Default**: `""` (empty - manual setup required)
-- **Description**: Tunnel token for automated Cloudflare Tunnel setup
-- **Example**:
-  ```bash
-  -e cloudflared_tunnel_token=eyJhIjoixxxxxxxx
-  ```
-- **Get Token**: Cloudflare Zero Trust > Access > Tunnels > [Your Tunnel] > Configure
-
-#### `cloudflared_tunnel_id`
-- **Type**: String
-- **Default**: `""` (empty)
-- **Description**: Tunnel ID for manual configuration
-- **Example**:
-  ```bash
-  -e cloudflared_tunnel_id=abcd1234-5678-efgh-ijkl-mnopqrstuvwx
-  ```
-
-#### `cloudflared_domain`
-- **Type**: String
-- **Default**: `""` (empty)
-- **Description**: Your domain for tunnel routing
-- **Example**:
-  ```bash
-  -e cloudflared_domain=example.com
-  ```
-
-#### `cloudflared_enable_ssh`
-- **Type**: Boolean
-- **Default**: `false`
-- **Description**: Enable SSH access via Cloudflare Tunnel
-- **Example**:
-  ```bash
-  -e cloudflared_enable_ssh=true
-  ```
-
-#### `cloudflared_enable_metrics`
-- **Type**: Boolean
-- **Default**: `false`
-- **Description**: Enable cloudflared metrics endpoint
-- **Example**:
-  ```bash
-  -e cloudflared_enable_metrics=true
-  ```
-
-## Configuration Examples
-
-### Basic Setup with SSH Keys
+1. In the [DNS settings](https://login.tailscale.com/admin/dns), enable MagicDNS and HTTPS Certificates.
+2. Optionally create an [auth key](https://login.tailscale.com/admin/settings/keys). Without one, run `sudo tailscale up` after the install and then run the installer again.
 
 ```yaml
-# vars.yml
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx user@desktop"
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHyyyyyyyy user@laptop"
+openclaw_remote_access: tailscale
+tailscale_auth_key: tskey-auth-...
+openclaw_ssh_public: false      # optional: SSH over Tailscale only
 ```
 
-```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars.yml
-```
+The gateway runs `tailscale serve`; nothing is public. `openclaw_ssh_public: false` takes effect only once Tailscale is connected. `tailscale_identity_auth: true` lets anyone on the tailnet in without the gateway token.
 
-### Development Setup
+## Cloudflare Tunnel
+
+The gateway accepts only requests carrying a valid Cloudflare Access token for a listed email address, so Access is required.
+
+1. **Access application first**, or the hostname is briefly open: in Zero Trust, add a self-hosted application for `openclaw.example.com` with an Allow policy for your email. Copy its **Application Audience (AUD) tag**.
+2. **Tunnel:** in the dashboard under **Networking > Tunnels**, create a tunnel. Copy only the token from the install command (the long string starting `eyJ`); do not run the command.
+3. **Route:** in the tunnel's **Routes** tab, add a published application for the hostname with service URL `http://localhost:18789`. Turn on **Protect with Access** as a second check.
 
 ```yaml
-# vars-dev.yml
-openclaw_install_mode: development
-openclaw_repo_url: "https://github.com/myorg/openclaw.git"
-openclaw_repo_branch: "develop"
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx dev@workstation"
+openclaw_remote_access: cloudflare
+cloudflared_tunnel_token: eyJ...
+cloudflare_hostname: openclaw.example.com
+cloudflare_access_team_domain: example.cloudflareaccess.com
+cloudflare_access_aud: ...
+cloudflare_access_allowed_emails: [you@example.com]
 ```
+
+Each new browser also needs approval: `sudo -iu openclaw openclaw devices list`, then `devices approve <id>`.
+
+## Updates
+
+- **OS security updates** install daily. Set `openclaw_auto_reboot: true` to reboot at 04:00 when one needs it.
+- **OpenClaw** updates when you run the installer again, after a backup. `openclaw_auto_update: true` lets it update itself. Pin with `openclaw_version: "2026.12.24"`.
+
+## Backups
+
+Daily, verified, last 7 kept in `/home/openclaw/backups`. They contain credentials and stay on the same disk, so also send them [offsite](https://docs.openclaw.ai/cli/backup), encrypted:
 
 ```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars-dev.yml
+sudo -iu openclaw openclaw storage init offsite
 ```
 
-### Production Setup with Cloudflare Tunnel
-
-```yaml
-# vars-prod.yml
-openclaw_install_mode: release
-cloudflared_tunnel_token: "eyJhIjoixxxxxxxx"
-cloudflared_domain: "example.com"
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx admin@mgmt-server"
-nodejs_version: "22.x"
-```
+after defining the `offsite` location, then:
 
 ```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars-prod.yml
+sudo -iu openclaw openclaw backup enable --to offsite --every 24h --keep-daily 7
 ```
 
-### Custom User and Directories
-
-```yaml
-# vars-custom.yml
-openclaw_user: mybot
-openclaw_home: /opt/mybot
-openclaw_config_dir: /etc/mybot
-openclaw_code_dir: /opt/mybot/repositories
-```
-
-```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars-custom.yml
-```
-
-### Testing Different Branches
-
-```yaml
-# vars-testing.yml
-openclaw_install_mode: development
-openclaw_repo_branch: "experimental-feature"
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGxxxxxxxx tester@qa"
-```
-
-```bash
-ansible-playbook playbook.yml --ask-become-pass -e @vars-testing.yml
-```
-
-## Environment-Specific Configurations
-
-### Development Environment
-
-```yaml
-# environments/dev.yml
-openclaw_install_mode: development
-openclaw_repo_url: "https://github.com/openclaw/openclaw.git"
-openclaw_repo_branch: "main"
-openclaw_ssh_keys:
-  - "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
-```
-
-### Staging Environment
-
-```yaml
-# environments/staging.yml
-openclaw_install_mode: release
-cloudflared_tunnel_token: "{{ lookup('env', 'CLOUDFLARED_TOKEN_STAGING') }}"
-openclaw_ssh_keys:
-  - "{{ lookup('file', '~/.ssh/id_ed25519.pub') }}"
-```
-
-### Production Environment
-
-```yaml
-# environments/prod.yml
-openclaw_install_mode: release
-cloudflared_tunnel_token: "{{ lookup('env', 'CLOUDFLARED_TOKEN_PROD') }}"
-cloudflared_domain: "example.com"
-openclaw_ssh_keys:
-  - "ssh-ed25519 AAAAC3... ops@prod-mgmt"
-  - "ssh-ed25519 AAAAC3... admin@backup-server"
-nodejs_version: "22.x"
-```
-
-## Security Best Practices
-
-### SSH Keys
-
-1. **Use dedicated keys**: Create separate SSH keys for OpenClaw access
-   ```bash
-   ssh-keygen -t ed25519 -f ~/.ssh/openclaw_ed25519 -C "openclaw-access"
-   ```
-
-2. **Limit key permissions**: Use SSH key options to restrict access
-   ```
-   from="192.168.1.0/24" ssh-ed25519 AAAAC3... admin@trusted-network
-   ```
-
-3. **Rotate keys regularly**: Update SSH keys periodically
-   ```bash
-   ansible-playbook playbook.yml --ask-become-pass \
-     -e "openclaw_ssh_keys=['$(cat ~/.ssh/new_key.pub)']"
-   ```
-
-### Cloudflare Tunnel Tokens
-
-1. **Use short-lived tokens** when possible
-2. **Store in secrets manager**: Don't commit to git
-   ```bash
-   # Use environment variable
-   export CLOUDFLARED_TOKEN=$(vault read -field=token secret/cloudflared)
-   ansible-playbook playbook.yml --ask-become-pass \
-     -e cloudflared_tunnel_token="$CLOUDFLARED_TOKEN"
-   ```
-
-### Sensitive Variables
-
-Never commit sensitive data to git:
-
-```yaml
-# ❌ BAD - Don't do this
-cloudflared_tunnel_token: "eyJh-actual-token-here"
-
-# ✅ GOOD - Use environment variables or vault
-cloudflared_tunnel_token: "{{ lookup('env', 'CLOUDFLARED_TOKEN') }}"
-
-# ✅ GOOD - Use Ansible Vault
-cloudflared_tunnel_token: "{{ vault_cloudflared_token }}"
-```
-
-Create encrypted vault:
-```bash
-ansible-vault create secrets.yml
-# Add: vault_cloudflared_token: eyJh...
-
-ansible-playbook playbook.yml --ask-become-pass \
-  -e @secrets.yml --ask-vault-pass
-```
-
-## Validation
-
-After configuration, verify settings:
-
-```bash
-# Check what variables will be used
-ansible-playbook playbook.yml --ask-become-pass \
-  -e @vars.yml --check --diff
-
-# View all variables
-ansible-playbook playbook.yml --ask-become-pass \
-  -e @vars.yml -e "ansible_check_mode=true" \
-  --tags never -vv
-```
-
-## Troubleshooting
-
-### SSH Keys Not Working
-
-Check file ownership and permissions:
-```bash
-sudo ls -la /home/openclaw/.ssh/
-sudo cat /home/openclaw/.ssh/authorized_keys
-```
-
-### Installation Mode Issues
-
-Check which mode is active:
-```bash
-ansible-playbook playbook.yml --ask-become-pass \
-  -e @vars.yml --check | grep "install_mode"
-```
-
-## See Also
-
-- [Main README](../README.md)
-- [Development Mode Guide](development-mode.md)
-- [Defaults File](../roles/openclaw/defaults/main.yml)
+`openclaw backup restore <archive> --target <new-directory>` extracts one without touching the live state.

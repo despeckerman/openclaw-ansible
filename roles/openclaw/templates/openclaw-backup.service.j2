@@ -1,0 +1,16 @@
+# Managed by Ansible
+[Unit]
+Description=OpenClaw backup
+
+[Service]
+Type=oneshot
+User={{ openclaw_user }}
+UMask=0077
+{% for key, value in openclaw_env.items() %}
+Environment={{ key }}={{ value }}
+{% endfor %}
+ExecStart={{ openclaw_bin }} backup create --verify --output {{ openclaw_backup_dir }}
+# Prune only after a new backup has been verified
+ExecStartPost=/bin/sh -c 'ls -1t {{ openclaw_backup_dir }}/*.tar.gz | tail -n +{{ openclaw_backup_keep | int + 1 }} | xargs -r rm --'
+Nice=10
+IOSchedulingClass=idle

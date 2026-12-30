@@ -1,0 +1,11 @@
+---
+- name: Read group membership
+  ansible.builtin.command: "id -nG {{ openclaw_user }}"
+  register: openclaw_groups
+  changed_when: false
+
+- name: Remove the user from the root-equivalent docker group
+  ansible.builtin.command: "gpasswd -d {{ openclaw_user }} docker"
+  changed_when: true
+  when: "'docker' in openclaw_groups.stdout.split()"
+  notify: Restart user manager

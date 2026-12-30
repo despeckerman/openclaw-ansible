@@ -1,0 +1,14 @@
+{% set mode = openclaw_ssh_password_auth | string | lower %}
+{% set has_key = openclaw_admin_keys.stdout | default('0', true) | int > 0 %}
+# Managed by Ansible. sshd uses the first value it reads, so 00- wins.
+PermitRootLogin {{ 'prohibit-password' if mode == 'false' or (mode == 'auto' and has_key) or openclaw_admin_user != 'root' else 'yes' }}
+{% if mode == 'false' or (mode == 'auto' and has_key) %}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+{% endif %}
+MaxAuthTries 4
+LoginGraceTime 30
+X11Forwarding no
+ClientAliveInterval 300
+ClientAliveCountMax 2
+# TCP forwarding stays on: `ssh -L` is the fallback way to reach the gateway.

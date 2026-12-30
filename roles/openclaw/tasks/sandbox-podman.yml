@@ -1,0 +1,25 @@
+---
+- name: Install rootless Podman
+  ansible.builtin.apt:
+    name:
+      - podman
+      - catatonit
+      - uidmap
+      - passt
+      - slirp4netns
+      - fuse-overlayfs
+
+- name: Leave the docker group
+  ansible.builtin.include_tasks: leave-docker-group.yml
+
+# Accounts made by earlier versions are system users without subordinate IDs.
+- name: Assign subordinate IDs
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      grep -q '^{{ openclaw_user }}:' /etc/subuid && grep -q '^{{ openclaw_user }}:' /etc/subgid && exit 0
+      start=$(cat /etc/subuid /etc/subgid | awk -F: 'BEGIN {m = 100000} $2 + $3 > m {m = $2 + $3} END {print m}')
+      usermod --add-subuids "$start-$((start + 65535))" --add-subgids "$start-$((start + 65535))" {{ openclaw_user }}
+      echo added
+  register: openclaw_subids
+  changed_when: "'added' in openclaw_subids.stdout"

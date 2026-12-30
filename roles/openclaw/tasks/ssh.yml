@@ -1,0 +1,53 @@
+---
+- name: Check for an SSH server
+  ansible.builtin.stat:
+    path: /usr/sbin/sshd
+  register: openclaw_sshd
+
+- name: Harden the SSH server
+  when: openclaw_sshd.stat.exists
+  vars:
+    openclaw_admin_user: "{{ ansible_facts['env']['SUDO_USER'] | default('root', true) }}"
+  block:
+    # sudo records who is installing; that is the login that must keep working.
+    - name: Look up the installing user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ openclaw_admin_user }}"
+
+    - name: Read the installing user's SSH keys
+      ansible.builtin.command: "grep -cE '^[^#]*(ssh-|ecdsa-|sk-)' {{ openclaw_admin_home }}/.ssh/authorized_keys"
+      vars:
+        openclaw_admin_home: "{{ ansible_facts['getent_passwd'][openclaw_admin_user][4] }}"
+      register: openclaw_admin_keys
+      changed_when: false
+      failed_when: false
+
+    - name: Write the SSH hardening drop-in
+      ansible.builtin.template:
+        src: sshd.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-openclaw.conf
+        mode: "0600"
+      notify: Reload ssh
+      register: openclaw_sshd_conf
+
+    # sshd -t needs its privilege separation directory, absent when socket-activated.
+    - name: Validate the SSH configuration
+      ansible.builtin.shell: mkdir -p -m 0755 /run/sshd && /usr/sbin/sshd -t
+      changed_when: false
+
+    - name: Read the effective SSH ports
+      ansible.builtin.shell: /usr/sbin/sshd -T | awk '$1 == "port" {print $2}'
+      register: openclaw_sshd_ports
+      changed_when: false
+  rescue:
+    - name: Remove the rejected drop-in
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/00-openclaw.conf
+        state: absent
+
+    - name: Stop
+      ansible.builtin.fail:
+        msg: >-
+          SSH hardening failed and was rolled back:
+          {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default(''), true) }}

@@ -1,0 +1,81 @@
+---
+# Published container ports bypass UFW, so the DOCKER-USER rules and daemon.json
+# are in place before Docker first starts.
+- name: Block external access to containers
+  ansible.builtin.blockinfile:
+    path: "/etc/ufw/{{ item }}"
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - Docker isolation"
+    insertbefore: "^COMMIT$"
+    # Allows by internal interface and drops the rest, so a renamed or second
+    # external interface is still blocked.
+    block: |
+      :DOCKER-USER - [0:0]
+      -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+      -A DOCKER-USER -i lo -j RETURN
+      -A DOCKER-USER -i docker0 -j RETURN
+      -A DOCKER-USER -i br-+ -j RETURN
+      -A DOCKER-USER -j DROP
+  loop:
+    - after.rules
+    - after6.rules
+  notify: Reload UFW
+
+- name: Load the rules before Docker is installed
+  ansible.builtin.meta: flush_handlers
+
+- name: Create the Docker configuration directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "live-restore": true,
+        "no-new-privileges": true,
+        "userland-proxy": false,
+        "log-driver": "json-file",
+        "log-opts": {"max-size": "10m", "max-file": "3"}
+      }
+  notify: Restart docker
+
+- name: Remove repository files from earlier versions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/apt/sources.list.d/docker.list
+    - /etc/apt/keyrings/docker.gpg
+
+- name: Add the Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    uris: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}"
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: stable
+    signed_by: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+  register: openclaw_docker_repo
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin]
+    update_cache: "{{ openclaw_docker_repo is changed }}"
+
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+
+# Root-equivalent. The gateway cannot use this backend without it, which is
+# why Podman is the default.
+- name: Give the gateway access to Docker
+  ansible.builtin.user:
+    name: "{{ openclaw_user }}"
+    groups: docker
+    append: true
+  notify: Restart user manager

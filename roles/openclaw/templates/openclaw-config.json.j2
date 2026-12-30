@@ -1,0 +1,65 @@
+{# A patch for openclaw.json. null removes a key, which is how switching
+   between access methods cleans up after the previous one. -#}
+{% set cf = openclaw_remote_access == 'cloudflare' -%}
+{% set ts = openclaw_remote_access == 'tailscale' and openclaw_tailscale_up | default(false) -%}
+{
+  "gateway": {
+    "mode": "local",
+    "port": {{ openclaw_port | int }},
+    "bind": "loopback",
+    "tailscale": {"mode": "{{ 'serve' if ts else 'off' }}"},
+{% if cf %}
+    "publicOrigin": {{ ('https://' ~ cloudflare_hostname) | to_json }},
+    "trustedProxies": ["127.0.0.1", "::1"],
+    "auth": {
+      "mode": "trusted-proxy",
+      "allowTailscale": null,
+      "trustedProxy": {
+        "userHeader": "cf-access-authenticated-user-email",
+        "requiredHeaders": ["cf-access-jwt-assertion"],
+        "allowLoopback": true,
+        "allowUsers": {{ cloudflare_access_allowed_emails | to_json }},
+        "cloudflareAccessJwt": {
+          "issuer": {{ ('https://' ~ cloudflare_access_team_domain) | to_json }},
+          "audience": {{ cloudflare_access_aud | to_json }}
+        }
+      }
+    }
+{% else %}
+    "publicOrigin": null,
+    "trustedProxies": null,
+    "auth": {
+      "mode": "token",
+      "allowTailscale": {{ (ts and tailscale_identity_auth | bool) | to_json }},
+      "trustedProxy": null
+    }
+{% endif %}
+  },
+  "session": {"dmScope": "per-channel-peer"},
+  "discovery": {"mdns": {"mode": "off"}},
+  "tools": {
+    "elevated": {"enabled": false},
+    "fs": {"workspaceOnly": true}
+  },
+  "update": {"auto": {"enabled": {{ openclaw_auto_update | bool | to_json }}}},
+  "agents": {
+    "defaults": {
+{% if openclaw_sandbox_backend == 'none' %}
+      "sandbox": {"mode": "off"}
+{% else %}
+      "sandbox": {
+        "mode": "{{ openclaw_sandbox_mode }}",
+        "backend": "{{ openclaw_sandbox_backend }}",
+        "scope": "session",
+        "workspaceAccess": "none",
+        "docker": {
+          "network": "none",
+          "readOnlyRoot": true,
+          "capDrop": ["ALL"],
+          "user": {{ '"1000:1000"' if openclaw_sandbox_backend == 'podman' else 'null' }}
+        }
+      }
+{% endif %}
+    }
+  }
+}

@@ -1,0 +1,51 @@
+---
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"   # upstream releases can break an unchanged playbook
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      # The full `ansible` package bundles the collections
+      - run: pip install ansible ansible-lint yamllint
+      - run: yamllint .
+      - run: ansible-lint --offline
+      - run: ansible-playbook playbook.yml --syntax-check
+      - run: shellcheck install.sh run-playbook.sh tests/e2e.sh
+      - uses: trufflesecurity/trufflehog@v3.101.0
+        with:
+          extra_args: --results=verified,unknown
+
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:13", "ubuntu:24.04", "ubuntu:26.04"]
+        backend: [podman, docker]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: tests/e2e.sh "${{ matrix.image }}" -e "openclaw_sandbox_backend=${{ matrix.backend }}"
